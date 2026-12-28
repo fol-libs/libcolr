@@ -1,0 +1,69 @@
+// Classic HSL and perceptual OKLCH color harmonies.
+
+fun[exp] harmony_complementary(c: Color): vec[Color] = {
+    return { c, c.rotate_hue(180.0) };
+};
+
+fun[exp] harmony_analogous(c: Color, spread_deg: flt): vec[Color] = {
+    return { c.rotate_hue(0.0 - spread_deg), c, c.rotate_hue(spread_deg) };
+};
+
+fun[exp] harmony_triadic(c: Color): vec[Color] = {
+    return { c, c.rotate_hue(120.0), c.rotate_hue(240.0) };
+};
+
+fun[exp] harmony_tetradic(c: Color): vec[Color] = {
+    return { c, c.rotate_hue(60.0), c.rotate_hue(180.0), c.rotate_hue(240.0) };
+};
+
+fun[exp] harmony_square(c: Color): vec[Color] = {
+    return { c, c.rotate_hue(90.0), c.rotate_hue(180.0), c.rotate_hue(270.0) };
+};
+
+fun[exp] harmony_split_complementary(c: Color, spread_deg: flt): vec[Color] = {
+    return { c, c.rotate_hue(180.0 - spread_deg), c.rotate_hue(180.0 + spread_deg) };
+};
+
+fun[exp] harmony_oklch_complementary(c: Color): vec[Color] = {
+    return { c, c.rotate_hue_oklch(180.0) };
+};
+
+fun[exp] harmony_oklch_triadic(c: Color): vec[Color] = {
+    return { c, c.rotate_hue_oklch(120.0), c.rotate_hue_oklch(240.0) };
+};
+
+fun[exp] harmony_oklch_tetradic(c: Color): vec[Color] = {
+    return { c, c.rotate_hue_oklch(60.0), c.rotate_hue_oklch(180.0), c.rotate_hue_oklch(240.0) };
+};
+
+fun[exp] harmony_oklch_square(c: Color): vec[Color] = {
+    return { c, c.rotate_hue_oklch(90.0), c.rotate_hue_oklch(180.0), c.rotate_hue_oklch(270.0) };
+};
+
+fun[exp] harmony_oklch_split_complementary(c: Color, spread_deg: flt): vec[Color] = {
+    return { c, c.rotate_hue_oklch(180.0 - spread_deg), c.rotate_hue_oklch(180.0 + spread_deg) };
+};
+
+fun[exp] harmony_oklch_analogous(c: Color, spread_deg: flt): vec[Color] = {
+    return { c.rotate_hue_oklch(0.0 - spread_deg), c, c.rotate_hue_oklch(spread_deg) };
+};
+
+fun[exp] harmony_monochromatic(c: Color, steps: int): vec[Color] = {
+    var[mut] out: vec[Color] = {};
+    if (steps <= 0) { return out; };
+    if (steps == 1) {
+        out.push(c);
+        return out;
+    };
+    var base: model::Oklch = c.to_oklch();
+    var[mut] i: int = 0;
+    var denom: flt = .int_to_flt(steps - 1);
+    while (i < steps) {
+        var l: flt = 0.15 + (0.75 * (.int_to_flt(i) / denom));
+        var[mut] col: Color = color_from_oklch({ l = l, c = base.c, h = base.h });
+        col.a = c.a;
+        out.push(col);
+        i = i + 1;
+    };
+    return out;
+};

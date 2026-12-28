@@ -1,0 +1,299 @@
+// Canonical zero-alloc value records and constants for Color, Style, StylePatch, Palette, and OSC/control state.
+
+con[exp] KIND_DEFAULT: u8 = 0;
+con[exp] KIND_INDEX: u8 = 1;
+con[exp] KIND_RGB: u8 = 2;
+
+con[exp] TONE_MODE_DEFAULT: u8 = 0;
+con[exp] TONE_MODE_OKLAB: u8 = 1;
+con[exp] TONE_MODE_OKLCH: u8 = 2;
+con[exp] TONE_MODE_SRGB: u8 = 3;
+
+con[exp] WIRE_TONE_OKLAB: int = 0;
+con[exp] WIRE_TONE_OKLCH: int = 1;
+con[exp] WIRE_TONE_SRGB: int = 2;
+
+con[exp] UL_OFF: u8 = 0;
+con[exp] UL_SINGLE: u8 = 1;
+con[exp] UL_DOUBLE: u8 = 2;
+con[exp] UL_CURLY: u8 = 3;
+con[exp] UL_DOTTED: u8 = 4;
+con[exp] UL_DASHED: u8 = 5;
+
+con[exp] ATTR_NONE: u16 = 0;
+con[exp] ATTR_BOLD: u16 = 1;
+con[exp] ATTR_DIM: u16 = 2;
+con[exp] ATTR_ITALIC: u16 = 4;
+con[exp] ATTR_BLINK: u16 = 8;
+con[exp] ATTR_REVERSE: u16 = 16;
+con[exp] ATTR_HIDDEN: u16 = 32;
+con[exp] ATTR_INVISIBLE: u16 = 32;
+con[exp] ATTR_STRIKETHROUGH: u16 = 64;
+con[exp] ATTR_OVERLINE: u16 = 128;
+con[exp] ATTR_RAPID_BLINK: u16 = 256;
+
+con[exp] NS_NONE: u8 = 255;
+con[exp] OPACITY_UNSET: u8 = 255;
+
+con[exp] ANSI_BLACK: int = 0;
+con[exp] ANSI_RED: int = 1;
+con[exp] ANSI_GREEN: int = 2;
+con[exp] ANSI_YELLOW: int = 3;
+con[exp] ANSI_BLUE: int = 4;
+con[exp] ANSI_MAGENTA: int = 5;
+con[exp] ANSI_CYAN: int = 6;
+con[exp] ANSI_WHITE: int = 7;
+con[exp] ANSI_BRIGHT_BLACK: int = 8;
+con[exp] ANSI_BRIGHT_RED: int = 9;
+con[exp] ANSI_BRIGHT_GREEN: int = 10;
+con[exp] ANSI_BRIGHT_YELLOW: int = 11;
+con[exp] ANSI_BRIGHT_BLUE: int = 12;
+con[exp] ANSI_BRIGHT_MAGENTA: int = 13;
+con[exp] ANSI_BRIGHT_CYAN: int = 14;
+con[exp] ANSI_BRIGHT_WHITE: int = 15;
+
+con[exp] PROFILE_NONE: u8 = 0;
+con[exp] PROFILE_ANSI16: u8 = 1;
+con[exp] PROFILE_ANSI256: u8 = 2;
+con[exp] PROFILE_TRUECOLOR: u8 = 3;
+
+con[exp] SGR_COLON: u8 = 0;
+con[exp] SGR_LEGACY: u8 = 1;
+
+con[exp] TONE_FALLBACK_COLON: u8 = 0;
+con[exp] TONE_FALLBACK_BAKE_RGB: u8 = 1;
+con[exp] TONE_FALLBACK_STRIP: u8 = 2;
+
+con[exp] PATCH_FG: u16 = 1;
+con[exp] PATCH_BG: u16 = 2;
+con[exp] PATCH_UL: u16 = 4;
+con[exp] PATCH_UL_STYLE: u16 = 8;
+con[exp] PATCH_NS: u16 = 16;
+con[exp] PATCH_FG_OPACITY: u16 = 32;
+con[exp] PATCH_BG_OPACITY: u16 = 64;
+
+con[exp] COL_TOK_NONE: u8 = 0;
+con[exp] COL_TOK_RGB: u8 = 1;
+con[exp] COL_TOK_IDX: u8 = 2;
+con[exp] COL_TOK_DEF: u8 = 3;
+con[exp] COL_TOK_FG: u8 = 4;
+con[exp] COL_TOK_BG: u8 = 5;
+
+typ[exp] Rgb8: rec = {
+    r: u8,
+    g: u8,
+    b: u8,
+};
+
+typ[exp] Rgba8: rec = {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+};
+
+// 8-byte allocation-free universal and terminal color record.
+typ[exp] Color: rec = {
+    kind: u8,
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+    tone_mode: u8,
+    tone: u16,
+};
+
+// Flat ~32-byte allocation-free terminal cell style record.
+typ[exp] Style: rec = {
+    fg: Color,
+    bg: Color,
+    ul: Color,
+    ul_style: u8,
+    ns_slot: u8,
+    fg_opacity: u8,
+    bg_opacity: u8,
+    attrs: u16,
+};
+
+// Flat allocation-free tri-state style delta record.
+typ[exp] StylePatch: rec = {
+    mask: u16,
+    fg: Color,
+    bg: Color,
+    ul: Color,
+    ul_style: u8,
+    ns_slot: u8,
+    fg_opacity: u8,
+    bg_opacity: u8,
+    add_attrs: u16,
+    rem_attrs: u16,
+};
+
+// Terminal palette state tracking (zero heap allocations).
+typ[exp] Palette: rec = {
+    has_fg: bol,
+    fg: Rgb8,
+    has_bg: bol,
+    bg: Rgb8,
+    has_ansi: arr[bol, 16],
+    ansi: arr[Rgb8, 16],
+};
+
+// Detected term OSC 44xxx capability versions.
+typ[exp] TermCaps: rec = {
+    available: bol,
+    disabled_by_env: bol,
+    v44000_caps: u8,
+    v44001_cell_query: u8,
+    v44001_text: bol,
+    v44100_palette_ns: u8,
+    v44101_opacity: u8,
+    v44105_tones: u8,
+};
+
+// Explicit colorization & fallback policy.
+typ[exp] ColorPolicy: rec = {
+    enabled: bol,
+    profile: u8,
+    sgr_mode: u8,
+    tone_fallback: u8,
+    caps: TermCaps,
+};
+
+// Parsed /tone color token for OSC 44105 and term GPU/UI OSCs.
+typ[exp] ColorTok: rec = {
+    kind: u8,
+    rgb: int,
+    idx: int,
+    delta: int,
+    tone: int,
+    tone_mode: int,
+};
+
+// Fluent colored string wrapper embedding zero-alloc Style.
+typ[exp] ColoredString: rec = {
+    input: str,
+    style: Style,
+    hyperlink_url: str,
+    hyperlink_id: str,
+    tone_scoped: bol,
+    tone_fg_spec: str,
+    tone_bg_spec: str,
+    tone_wire_mode: int,
+};
+
+// Slot 0 = default, slots 2..31 = writable namespaces; slot 1 is reserved and rejected.
+fun[exp] ns_slot_valid(slot: int): bol = {
+    return slot >= 0 and slot <= 31 and slot != 1;
+};
+
+fun[exp] ns_slot_writable(slot: int): bol = {
+    return slot >= 2 and slot <= 31;
+};
+
+fun[exp] tone_valid(tone: int): bol = {
+    return tone >= 0 and tone <= 255;
+};
+
+thm[exp] ns_slot_one_rejected: ns_slot_valid(1) == false = prf {
+    evl;
+};
+
+thm[exp] ns_slot_writable_implies_valid(s: int):
+ns_slot_writable(s) -> ns_slot_valid(s) = prf {
+    unf ns_slot_writable, ns_slot_valid;
+    lia;
+};
+
+thm[exp] tone_bounds_valid(t: int):
+tone_valid(t) -> 0 <= t and t <= 255 = prf {
+    unf tone_valid;
+    lia;
+};
+
+fun[exp] rgb8_new(r: int, g: int, b: int): Rgb8 = {
+    return { r = math::to_u8(r), g = math::to_u8(g), b = math::to_u8(b) };
+};
+
+fun[exp] rgb8_eq(a: Rgb8, b: Rgb8): bol = {
+    return a.r == b.r and a.g == b.g and a.b == b.b;
+};
+
+fun[exp] rgba8_new(r: int, g: int, b: int, a: int): Rgba8 = {
+    return { r = math::to_u8(r), g = math::to_u8(g), b = math::to_u8(b), a = math::to_u8(a) };
+};
+
+fun[exp] empty_color_tok(): ColorTok = {
+    return { kind = COL_TOK_NONE, rgb = 0, idx = 0 - 1, delta = 0, tone = 0, tone_mode = 0 - 1 };
+};
+
+fun[exp] term_caps_empty(): TermCaps = {
+    return {
+        available = false,
+        disabled_by_env = false,
+        v44000_caps = 0,
+        v44001_cell_query = 0,
+        v44001_text = false,
+        v44100_palette_ns = 0,
+        v44101_opacity = 0,
+        v44105_tones = 0,
+    };
+};
+
+fun[exp] term_caps_full(): TermCaps = {
+    return {
+        available = true,
+        disabled_by_env = false,
+        v44000_caps = 1,
+        v44001_cell_query = 1,
+        v44001_text = false,
+        v44100_palette_ns = 1,
+        v44101_opacity = 1,
+        v44105_tones = 1,
+    };
+};
+
+fun[exp] policy_plain(): ColorPolicy = {
+    return {
+        enabled = false,
+        profile = PROFILE_NONE,
+        sgr_mode = SGR_COLON,
+        tone_fallback = TONE_FALLBACK_STRIP,
+        caps = term_caps_empty(),
+    };
+};
+
+fun[exp] policy_truecolor(): ColorPolicy = {
+    return {
+        enabled = true,
+        profile = PROFILE_TRUECOLOR,
+        sgr_mode = SGR_COLON,
+        tone_fallback = TONE_FALLBACK_COLON,
+        caps = term_caps_empty(),
+    };
+};
+
+fun[exp] policy_term_full(): ColorPolicy = {
+    return {
+        enabled = true,
+        profile = PROFILE_TRUECOLOR,
+        sgr_mode = SGR_COLON,
+        tone_fallback = TONE_FALLBACK_COLON,
+        caps = term_caps_full(),
+    };
+};
+
+fun[exp] palette_new(): Palette = {
+    var z: Rgb8 = rgb8_new(0, 0, 0);
+    return {
+        has_fg = false,
+        fg = z,
+        has_bg = false,
+        bg = z,
+        has_ansi = {
+            false, false, false, false, false, false, false, false,
+            false, false, false, false, false, false, false, false,
+        },
+        ansi = { z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z },
+    };
+};

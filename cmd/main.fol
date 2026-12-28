@@ -1,0 +1,6 @@
+use std: pkg = {"std"};
+use libcolr: loc = {"../src"};
+
+pro[] main(): int = {
+    return cli_run();
+};

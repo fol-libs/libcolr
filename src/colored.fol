@@ -1,0 +1,535 @@
+// Fluent ColoredString API for SGR styling, OSC 44100/44101/44105, and OSC 8 hyperlinks.
+
+fun[exp] paint(text: str): ColoredString = {
+    return {
+        input = text,
+        style = style_default(),
+        hyperlink_url = "",
+        hyperlink_id = "",
+        tone_scoped = false,
+        tone_fg_spec = "",
+        tone_bg_spec = "",
+        tone_wire_mode = 0 - 1,
+    };
+};
+
+fun[exp] (str)colored(): ColoredString = {
+    return paint(self);
+};
+
+// Direct Colorize forwarding methods on str.
+fun[exp] (str)black(): ColoredString = { return paint(self).black(); };
+fun[exp] (str)red(): ColoredString = { return paint(self).red(); };
+fun[exp] (str)green(): ColoredString = { return paint(self).green(); };
+fun[exp] (str)yellow(): ColoredString = { return paint(self).yellow(); };
+fun[exp] (str)blue(): ColoredString = { return paint(self).blue(); };
+fun[exp] (str)magenta(): ColoredString = { return paint(self).magenta(); };
+fun[exp] (str)purple(): ColoredString = { return paint(self).purple(); };
+fun[exp] (str)cyan(): ColoredString = { return paint(self).cyan(); };
+fun[exp] (str)white(): ColoredString = { return paint(self).white(); };
+fun[exp] (str)bright_black(): ColoredString = { return paint(self).bright_black(); };
+fun[exp] (str)bright_red(): ColoredString = { return paint(self).bright_red(); };
+fun[exp] (str)bright_green(): ColoredString = { return paint(self).bright_green(); };
+fun[exp] (str)bright_yellow(): ColoredString = { return paint(self).bright_yellow(); };
+fun[exp] (str)bright_blue(): ColoredString = { return paint(self).bright_blue(); };
+fun[exp] (str)bright_magenta(): ColoredString = { return paint(self).bright_magenta(); };
+fun[exp] (str)bright_purple(): ColoredString = { return paint(self).bright_purple(); };
+fun[exp] (str)bright_cyan(): ColoredString = { return paint(self).bright_cyan(); };
+fun[exp] (str)bright_white(): ColoredString = { return paint(self).bright_white(); };
+fun[exp] (str)on_black(): ColoredString = { return paint(self).on_black(); };
+fun[exp] (str)on_red(): ColoredString = { return paint(self).on_red(); };
+fun[exp] (str)on_green(): ColoredString = { return paint(self).on_green(); };
+fun[exp] (str)on_yellow(): ColoredString = { return paint(self).on_yellow(); };
+fun[exp] (str)on_blue(): ColoredString = { return paint(self).on_blue(); };
+fun[exp] (str)on_magenta(): ColoredString = { return paint(self).on_magenta(); };
+fun[exp] (str)on_purple(): ColoredString = { return paint(self).on_purple(); };
+fun[exp] (str)on_cyan(): ColoredString = { return paint(self).on_cyan(); };
+fun[exp] (str)on_white(): ColoredString = { return paint(self).on_white(); };
+fun[exp] (str)on_bright_black(): ColoredString = { return paint(self).on_bright_black(); };
+fun[exp] (str)on_bright_red(): ColoredString = { return paint(self).on_bright_red(); };
+fun[exp] (str)on_bright_green(): ColoredString = { return paint(self).on_bright_green(); };
+fun[exp] (str)on_bright_yellow(): ColoredString = { return paint(self).on_bright_yellow(); };
+fun[exp] (str)on_bright_blue(): ColoredString = { return paint(self).on_bright_blue(); };
+fun[exp] (str)on_bright_magenta(): ColoredString = { return paint(self).on_bright_magenta(); };
+fun[exp] (str)on_bright_purple(): ColoredString = { return paint(self).on_bright_purple(); };
+fun[exp] (str)on_bright_cyan(): ColoredString = { return paint(self).on_bright_cyan(); };
+fun[exp] (str)on_bright_white(): ColoredString = { return paint(self).on_bright_white(); };
+fun[exp] (str)bold(): ColoredString = { return paint(self).bold(); };
+fun[exp] (str)dimmed(): ColoredString = { return paint(self).dimmed(); };
+fun[exp] (str)italic(): ColoredString = { return paint(self).italic(); };
+fun[exp] (str)underline(): ColoredString = { return paint(self).underline(); };
+fun[exp] (str)blink(): ColoredString = { return paint(self).blink(); };
+fun[exp] (str)reversed(): ColoredString = { return paint(self).reversed(); };
+fun[exp] (str)hidden(): ColoredString = { return paint(self).hidden(); };
+fun[exp] (str)strikethrough(): ColoredString = { return paint(self).strikethrough(); };
+fun[exp] (str)overline(): ColoredString = { return paint(self).overline(); };
+fun[exp] (str)truecolor(r: int, g: int, b: int): ColoredString = { return paint(self).truecolor(r, g, b); };
+fun[exp] (str)on_truecolor(r: int, g: int, b: int): ColoredString = { return paint(self).on_truecolor(r, g, b); };
+fun[exp] (str)ansi256(idx: int): ColoredString = { return paint(self).ansi256(idx); };
+fun[exp] (str)on_ansi256(idx: int): ColoredString = { return paint(self).on_ansi256(idx); };
+fun[exp] (str)color(c: Color): ColoredString = { return paint(self).color(c); };
+fun[exp] (str)on_color(c: Color): ColoredString = { return paint(self).on_color(c); };
+fun[exp] (str)hex(spec: str): ColoredString = { return paint(self).hex(spec); };
+fun[exp] (str)on_hex(spec: str): ColoredString = { return paint(self).on_hex(spec); };
+fun[exp] (str)normal(): ColoredString = { return paint(self).normal(); };
+fun[exp] (str)clear(): ColoredString = { return paint(self).clear(); };
+
+fun[exp] (ColoredString)with_style(st: Style): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = st;
+    return cs;
+};
+
+fun[exp] (ColoredString)with_fg(c: Color): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.with_fg(c);
+    return cs;
+};
+
+fun[exp] (ColoredString)with_bg(c: Color): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.with_bg(c);
+    return cs;
+};
+
+fun[exp] (ColoredString)with_ul(c: Color): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.with_ul(c);
+    return cs;
+};
+
+// Standard & bright 16 foreground colors.
+fun[exp] (ColoredString)black(): ColoredString = { return self.with_fg(color_index(0)); };
+fun[exp] (ColoredString)red(): ColoredString = { return self.with_fg(color_index(1)); };
+fun[exp] (ColoredString)green(): ColoredString = { return self.with_fg(color_index(2)); };
+fun[exp] (ColoredString)yellow(): ColoredString = { return self.with_fg(color_index(3)); };
+fun[exp] (ColoredString)blue(): ColoredString = { return self.with_fg(color_index(4)); };
+fun[exp] (ColoredString)magenta(): ColoredString = { return self.with_fg(color_index(5)); };
+fun[exp] (ColoredString)purple(): ColoredString = { return self.with_fg(color_index(5)); };
+fun[exp] (ColoredString)cyan(): ColoredString = { return self.with_fg(color_index(6)); };
+fun[exp] (ColoredString)white(): ColoredString = { return self.with_fg(color_index(7)); };
+fun[exp] (ColoredString)bright_black(): ColoredString = { return self.with_fg(color_index(8)); };
+fun[exp] (ColoredString)bright_red(): ColoredString = { return self.with_fg(color_index(9)); };
+fun[exp] (ColoredString)bright_green(): ColoredString = { return self.with_fg(color_index(10)); };
+fun[exp] (ColoredString)bright_yellow(): ColoredString = { return self.with_fg(color_index(11)); };
+fun[exp] (ColoredString)bright_blue(): ColoredString = { return self.with_fg(color_index(12)); };
+fun[exp] (ColoredString)bright_magenta(): ColoredString = { return self.with_fg(color_index(13)); };
+fun[exp] (ColoredString)bright_purple(): ColoredString = { return self.with_fg(color_index(13)); };
+fun[exp] (ColoredString)bright_cyan(): ColoredString = { return self.with_fg(color_index(14)); };
+fun[exp] (ColoredString)bright_white(): ColoredString = { return self.with_fg(color_index(15)); };
+
+// Standard & bright 16 background colors.
+fun[exp] (ColoredString)on_black(): ColoredString = { return self.with_bg(color_index(0)); };
+fun[exp] (ColoredString)on_red(): ColoredString = { return self.with_bg(color_index(1)); };
+fun[exp] (ColoredString)on_green(): ColoredString = { return self.with_bg(color_index(2)); };
+fun[exp] (ColoredString)on_yellow(): ColoredString = { return self.with_bg(color_index(3)); };
+fun[exp] (ColoredString)on_blue(): ColoredString = { return self.with_bg(color_index(4)); };
+fun[exp] (ColoredString)on_magenta(): ColoredString = { return self.with_bg(color_index(5)); };
+fun[exp] (ColoredString)on_purple(): ColoredString = { return self.with_bg(color_index(5)); };
+fun[exp] (ColoredString)on_cyan(): ColoredString = { return self.with_bg(color_index(6)); };
+fun[exp] (ColoredString)on_white(): ColoredString = { return self.with_bg(color_index(7)); };
+fun[exp] (ColoredString)on_bright_black(): ColoredString = { return self.with_bg(color_index(8)); };
+fun[exp] (ColoredString)on_bright_red(): ColoredString = { return self.with_bg(color_index(9)); };
+fun[exp] (ColoredString)on_bright_green(): ColoredString = { return self.with_bg(color_index(10)); };
+fun[exp] (ColoredString)on_bright_yellow(): ColoredString = { return self.with_bg(color_index(11)); };
+fun[exp] (ColoredString)on_bright_blue(): ColoredString = { return self.with_bg(color_index(12)); };
+fun[exp] (ColoredString)on_bright_magenta(): ColoredString = { return self.with_bg(color_index(13)); };
+fun[exp] (ColoredString)on_bright_purple(): ColoredString = { return self.with_bg(color_index(13)); };
+fun[exp] (ColoredString)on_bright_cyan(): ColoredString = { return self.with_bg(color_index(14)); };
+fun[exp] (ColoredString)on_bright_white(): ColoredString = { return self.with_bg(color_index(15)); };
+
+// Dynamic, indexed, truecolor, and parsed colors.
+fun[exp] (ColoredString)color(c: Color): ColoredString = { return self.with_fg(c); };
+fun[exp] (ColoredString)on_color(c: Color): ColoredString = { return self.with_bg(c); };
+fun[exp] (ColoredString)ansi256(idx: int): ColoredString = { return self.with_fg(color_index(idx)); };
+fun[exp] (ColoredString)on_ansi256(idx: int): ColoredString = { return self.with_bg(color_index(idx)); };
+fun[exp] (ColoredString)truecolor(r: int, g: int, b: int): ColoredString = { return self.with_fg(color_rgb(r, g, b)); };
+fun[exp] (ColoredString)on_truecolor(r: int, g: int, b: int): ColoredString = { return self.with_bg(color_rgb(r, g, b)); };
+fun[exp] (ColoredString)custom_color(cc: Rgb8): ColoredString = { return self.with_fg(color_from_rgb8(cc)); };
+fun[exp] (ColoredString)on_custom_color(cc: Rgb8): ColoredString = { return self.with_bg(color_from_rgb8(cc)); };
+
+fun[exp] (ColoredString)color_str(spec: str): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.color_str(spec);
+    return cs;
+};
+
+fun[exp] (ColoredString)on_color_str(spec: str): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.on_color_str(spec);
+    return cs;
+};
+
+fun[exp] (ColoredString)hex(spec: str): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.hex(spec);
+    return cs;
+};
+
+fun[exp] (ColoredString)on_hex(spec: str): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.on_hex(spec);
+    return cs;
+};
+
+// Text styles & underlines.
+fun[exp] (ColoredString)bold(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.bold(); return cs; };
+fun[exp] (ColoredString)dimmed(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.dimmed(); return cs; };
+fun[exp] (ColoredString)italic(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.italic(); return cs; };
+fun[exp] (ColoredString)underline(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline(); return cs; };
+fun[exp] (ColoredString)underline_double(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline_double(); return cs; };
+fun[exp] (ColoredString)underline_curly(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline_curly(); return cs; };
+fun[exp] (ColoredString)underline_dotted(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline_dotted(); return cs; };
+fun[exp] (ColoredString)underline_dashed(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline_dashed(); return cs; };
+fun[exp] (ColoredString)underline_color(c: Color): ColoredString = { return self.with_ul(c); };
+fun[exp] (ColoredString)underline_rgb(r: int, g: int, b: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline_rgb(r, g, b); return cs; };
+fun[exp] (ColoredString)underline_ansi256(idx: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.underline_ansi256(idx); return cs; };
+fun[exp] (ColoredString)blink(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.blink(); return cs; };
+fun[exp] (ColoredString)rapid_blink(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.rapid_blink(); return cs; };
+fun[exp] (ColoredString)reversed(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.reversed(); return cs; };
+fun[exp] (ColoredString)hidden(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.hidden(); return cs; };
+fun[exp] (ColoredString)strikethrough(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.strikethrough(); return cs; };
+fun[exp] (ColoredString)overline(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.overline(); return cs; };
+
+fun[exp] (ColoredString)normal(): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.normal();
+    return cs;
+};
+
+fun[exp] (ColoredString)clear_style(): ColoredString = { return self.normal(); };
+
+fun[exp] (ColoredString)clear(): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = style_default();
+    cs.hyperlink_url = "";
+    cs.hyperlink_id = "";
+    cs.tone_scoped = false;
+    cs.tone_fg_spec = "";
+    cs.tone_bg_spec = "";
+    cs.tone_wire_mode = 0 - 1;
+    return cs;
+};
+
+fun[exp] (ColoredString)clear_fg(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.clear_fg(); return cs; };
+fun[exp] (ColoredString)clear_fgcolor(): ColoredString = { return self.clear_fg(); };
+fun[exp] (ColoredString)clear_bg(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.clear_bg(); return cs; };
+fun[exp] (ColoredString)clear_bgcolor(): ColoredString = { return self.clear_bg(); };
+fun[exp] (ColoredString)clear_ul(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.clear_ul(); return cs; };
+fun[exp] (ColoredString)clear_tone(): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.style = cs.style.clear_tone();
+    cs.tone_scoped = false;
+    cs.tone_fg_spec = "";
+    cs.tone_bg_spec = "";
+    cs.tone_wire_mode = 0 - 1;
+    return cs;
+};
+fun[exp] (ColoredString)clear_ns(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.clear_ns(); return cs; };
+fun[exp] (ColoredString)clear_opacity(): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.clear_opacity(); return cs; };
+
+fun[exp] (ColoredString[bor])is_plain(): bol = {
+    return style_is_plain([bor]self.style)
+    and .len(sanitize_osc8_field(self.hyperlink_url)) == 0
+    and .len(sanitize_tone_spec(self.tone_fg_spec)) == 0
+    and .len(sanitize_tone_spec(self.tone_bg_spec)) == 0
+    and self.tone_wire_mode < 0;
+};
+
+fun[exp] (ColoredString[bor])plain(): str = {
+    return self.input;
+};
+
+// OSC 8 hyperlinks.
+fun[exp] (ColoredString)link(url: str): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.hyperlink_url = url;
+    cs.hyperlink_id = "";
+    return cs;
+};
+
+fun[exp] (ColoredString)link_id(url: str, id: str): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.hyperlink_url = url;
+    cs.hyperlink_id = id;
+    return cs;
+};
+
+// OSC 44100 / 44101 / 44105 chainable methods.
+fun[exp] (ColoredString)ns(slot: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.ns(slot); return cs; };
+fun[exp] (ColoredString)tone(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.tone(t); return cs; };
+fun[exp] (ColoredString)on_tone(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.on_tone(t); return cs; };
+fun[exp] (ColoredString)ul_tone(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.ul_tone(t); return cs; };
+fun[exp] (ColoredString)tone_oklab(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.tone_oklab(t); return cs; };
+fun[exp] (ColoredString)tone_oklch(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.tone_oklch(t); return cs; };
+fun[exp] (ColoredString)tone_srgb(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.tone_srgb(t); return cs; };
+fun[exp] (ColoredString)on_tone_oklab(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.on_tone_oklab(t); return cs; };
+fun[exp] (ColoredString)on_tone_oklch(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.on_tone_oklch(t); return cs; };
+fun[exp] (ColoredString)on_tone_srgb(t: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.on_tone_srgb(t); return cs; };
+fun[exp] (ColoredString)tone_mode(mode: u8): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.tone_mode(mode); return cs; };
+fun[exp] (ColoredString)scoped_tone(): ColoredString = { var[mut] cs: ColoredString = self; cs.tone_scoped = true; return cs; };
+fun[exp] (ColoredString)scoped_tone_spec(fg_spec: str, bg_spec: str, wire_mode: int): ColoredString = {
+    var[mut] cs: ColoredString = self;
+    cs.tone_scoped = true;
+    cs.tone_fg_spec = fg_spec;
+    cs.tone_bg_spec = bg_spec;
+    cs.tone_wire_mode = wire_mode;
+    return cs;
+};
+fun[exp] (ColoredString)fg_opacity(pct: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.fg_opacity(pct); return cs; };
+fun[exp] (ColoredString)bg_opacity(pct: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.bg_opacity(pct); return cs; };
+fun[exp] (ColoredString)opacity(fg_pct: int, bg_pct: int): ColoredString = { var[mut] cs: ColoredString = self; cs.style = cs.style.opacity(fg_pct, bg_pct); return cs; };
+
+fun tone_spec_sets_base(spec: str): bol = {
+    if (.len(spec) == 0) { return false; };
+    var tok: ColorTok = parse_color_token(spec);
+    return tok.kind != COL_TOK_NONE and tok.tone > 0;
+};
+
+fun color_to_tok_for_profile(c[bor]: Color, pol[bor]: ColorPolicy): str = {
+    var[mut] adj: Color = c;
+    if (pol.profile == PROFILE_ANSI16 and (adj.kind == KIND_RGB or (adj.kind == KIND_INDEX and math::from_u8(adj.r) >= 16))) {
+        adj = color_index(math::from_u8(color_to_ansi16(adj)));
+        adj.tone = c.tone;
+        adj.tone_mode = c.tone_mode;
+    } else if (pol.profile == PROFILE_ANSI256 and adj.kind == KIND_RGB) {
+        adj = color_index(math::from_u8(rgb8_to_ansi256_fast({ r = adj.r, g = adj.g, b = adj.b })));
+        adj.tone = c.tone;
+        adj.tone_mode = c.tone_mode;
+    };
+    return color_to_tok([bor]adj);
+};
+
+fun apply_tone_spec_fallback(base: Color, spec: str, wire_mode: int): Color = {
+    if (.len(spec) == 0) { return base; };
+    var sd: Osc44105Cmd = parse_osc44105_side(spec);
+    if (not sd.has_fg) { return base; };
+    if (sd.fg_tone == 0) { return base.clear_tone(); };
+    var[mut] out: Color = base;
+    if (sd.fg_base.kind == COL_TOK_RGB) {
+        out = color_from_u24(sd.fg_base.rgb);
+    } else if (sd.fg_base.kind == COL_TOK_IDX) {
+        out = color_index(sd.fg_base.idx);
+    } else if (sd.fg_base.kind != COL_TOK_NONE) {
+        out = color_default();
+    };
+    var[mut] m: int = sd.fg_mode;
+    if (m < 0) { m = wire_mode; };
+    if (m >= 0) {
+        return out.with_tone_mode(sd.fg_tone - 1, wire_tone_to_u8(m));
+    };
+    return out.with_tone(sd.fg_tone - 1);
+};
+
+fun resolve_tone_spec_ns(spec: str, pal[bor]: NamespacePalette, is_bg: bol): str = {
+    var clean: str = sanitize_tone_spec(spec);
+    if (.len(clean) == 0) { return spec; };
+    var sd: Osc44105Cmd = parse_osc44105_side(clean);
+    if (not sd.has_fg or sd.fg_tone == 0 or sd.fg_base.kind == COL_TOK_NONE) {
+        return spec;
+    };
+    var[mut] key: int = 0 - 1;
+    if (sd.fg_base.kind == COL_TOK_IDX) { key = sd.fg_base.idx; }
+    else if (sd.fg_base.kind == COL_TOK_FG) { key = NS_KEY_FG; }
+    else if (sd.fg_base.kind == COL_TOK_BG) { key = NS_KEY_BG; }
+    else if (sd.fg_base.kind == COL_TOK_DEF) {
+        if (is_bg) { key = NS_KEY_BG; } else { key = NS_KEY_FG; };
+    };
+    if (key < 0) { return spec; };
+    var rgb: int = ns_palette_lookup_u24(pal, key);
+    if (rgb < 0) { return spec; };
+    var resolved_tok: ColorTok = {
+        kind = COL_TOK_RGB,
+        rgb = rgb,
+        idx = 0 - 1,
+        delta = sd.fg_base.delta,
+        tone = sd.fg_base.tone,
+        tone_mode = sd.fg_base.tone_mode,
+    };
+    return format_color_tok([bor]resolved_tok);
+};
+
+fun tone_use_is_valid(fg_spec: str, bg_spec: str, wire_mode: int): bol = {
+    var body: str = tone_build_use_body("use", fg_spec, bg_spec, wire_mode);
+    if (.len(body) == 0) { return false; };
+    return parse_osc44105(body).kind != TONE_CMD_NONE;
+};
+
+// Render ColoredString under an explicit ColorPolicy.
+pro[exp] (ColoredString[bor])render_with(pol[bor]: ColorPolicy): str = {
+    if (not pol.enabled or pol.profile == PROFILE_NONE or self.is_plain()) {
+        return self.input;
+    };
+    var use_ns: bol = self.style.ns_slot != NS_NONE
+    and ns_slot_valid(math::from_u8(self.style.ns_slot))
+    and caps_has_palette_ns([bor]pol.caps);
+    var use_op: bol = (self.style.fg_opacity != OPACITY_UNSET or self.style.bg_opacity != OPACITY_UNSET)
+    and caps_has_opacity([bor]pol.caps);
+    var clean_fg_spec: str = sanitize_tone_spec(self.tone_fg_spec);
+    var clean_bg_spec: str = sanitize_tone_spec(self.tone_bg_spec);
+    var has_spec_tone: bol = .len(clean_fg_spec) > 0 or .len(clean_bg_spec) > 0 or self.tone_wire_mode >= 0;
+    var has_toned: bol = color_has_tone([bor]self.style.fg) or color_has_tone([bor]self.style.bg) or has_spec_tone;
+    var use_scoped_tone: bol = self.tone_scoped and has_toned and caps_has_tones([bor]pol.caps);
+    var clean_url: str = sanitize_osc8_field(self.hyperlink_url);
+    var has_link: bol = .len(clean_url) > 0;
+
+    var[mut] fg_s: str = clean_fg_spec;
+    var[mut] bg_s: str = clean_bg_spec;
+    if (use_scoped_tone) {
+        if (.len(fg_s) == 0 and color_has_tone([bor]self.style.fg)) {
+            var[mut] tmp_fg: Color = self.style.fg;
+            if (self.tone_wire_mode >= 0) { tmp_fg.tone_mode = TONE_MODE_DEFAULT; };
+            fg_s = color_to_tok_for_profile([bor]tmp_fg, pol);
+        };
+        if (.len(bg_s) == 0 and color_has_tone([bor]self.style.bg)) {
+            var[mut] tmp_bg: Color = self.style.bg;
+            if (self.tone_wire_mode >= 0) { tmp_bg.tone_mode = TONE_MODE_DEFAULT; };
+            bg_s = color_to_tok_for_profile([bor]tmp_bg, pol);
+        };
+    };
+    var tone_valid: bol = use_scoped_tone and tone_use_is_valid(fg_s, bg_s, self.tone_wire_mode);
+    var scoped_sets_fg: bol = tone_valid and tone_spec_sets_base(fg_s);
+    var scoped_sets_bg: bol = tone_valid and tone_spec_sets_base(bg_s);
+
+    var[mut] eff_st: Style = self.style;
+    if (tone_valid) {
+        if (scoped_sets_fg) { eff_st.fg = color_default(); }
+        else if (.len(fg_s) > 0) { eff_st.fg = eff_st.fg.clear_tone(); };
+        if (scoped_sets_bg) { eff_st.bg = color_default(); }
+        else if (.len(bg_s) > 0) { eff_st.bg = eff_st.bg.clear_tone(); };
+    } else if (self.tone_scoped and not caps_has_tones([bor]pol.caps)) {
+        if (.len(clean_fg_spec) > 0) {
+            eff_st.fg = apply_tone_spec_fallback(eff_st.fg, clean_fg_spec, self.tone_wire_mode);
+        } else if (self.tone_wire_mode >= 0 and color_has_tone([bor]eff_st.fg)) {
+            eff_st.fg.tone_mode = wire_tone_to_u8(self.tone_wire_mode);
+        };
+        if (.len(clean_bg_spec) > 0) {
+            eff_st.bg = apply_tone_spec_fallback(eff_st.bg, clean_bg_spec, self.tone_wire_mode);
+        } else if (self.tone_wire_mode >= 0 and color_has_tone([bor]eff_st.bg)) {
+            eff_st.bg.tone_mode = wire_tone_to_u8(self.tone_wire_mode);
+        };
+    };
+    var sgr_open: str = style_to_sgr_with([bor]eff_st, pol);
+
+    var[mut] tone_open: str = "";
+    if (tone_valid) {
+        tone_open = tone_use(fg_s, bg_s, self.tone_wire_mode);
+    };
+    var[mut] inner_restore: str = sgr_open;
+    if (tone_valid) {
+        inner_restore = tone_select(fg_s, bg_s, self.tone_wire_mode) + sgr_open;
+    };
+    var body: str = escape_inner_reset_sequences(self.input, inner_restore);
+
+    var[mut] out: str = "";
+    if (use_ns) { out = out + (ns_use(math::from_u8(self.style.ns_slot)) || ""); };
+    if (use_op) {
+        var[mut] fp: int = 0 - 1;
+        var[mut] bp: int = 0 - 1;
+        if (self.style.fg_opacity != OPACITY_UNSET) { fp = math::from_u8(self.style.fg_opacity); };
+        if (self.style.bg_opacity != OPACITY_UNSET) { bp = math::from_u8(self.style.bg_opacity); };
+        out = out + opacity_use(fp, bp);
+    };
+    if (.len(tone_open) > 0) { out = out + tone_open; };
+    if (has_link) { out = out + osc8_open(clean_url, self.hyperlink_id); };
+    if (.len(sgr_open) > 0) {
+        out = out + sgr_open + body + "\e[0m";
+    } else if (scoped_sets_fg or scoped_sets_bg) {
+        out = out + body + "\e[0m";
+    } else {
+        out = out + body;
+    };
+    if (has_link) { out = out + osc8_close(); };
+    if (.len(tone_open) > 0) { out = out + tone_end(); };
+    if (use_op) { out = out + opacity_end(); };
+    if (use_ns) { out = out + ns_end(); };
+    return out;
+};
+
+// Render using detected environment policy (NO_COLOR / CLICOLOR / isatty / TERM_EXT_OSC).
+pro[exp] (ColoredString[bor])render(): str = {
+    var pol: ColorPolicy = detect_policy();
+    return self.render_with([bor]pol);
+};
+
+// Render with local NamespacePalette fallback when terminal lacks OSC 44100.
+pro[exp] (ColoredString[bor])render_with_ns(pol[bor]: ColorPolicy, pal[bor]: NamespacePalette): str = {
+    if (caps_has_palette_ns([bor]pol.caps)) {
+        return self.render_with(pol);
+    };
+    var[mut] fg_sp: str = self.tone_fg_spec;
+    var[mut] bg_sp: str = self.tone_bg_spec;
+    if (self.style.ns_slot != NS_NONE and math::from_u8(self.style.ns_slot) == pal.slot) {
+        fg_sp = resolve_tone_spec_ns(fg_sp, pal, false);
+        bg_sp = resolve_tone_spec_ns(bg_sp, pal, true);
+    };
+    var[mut] resolved: ColoredString = {
+        input = self.input,
+        style = style_resolve_ns([bor]self.style, pal),
+        hyperlink_url = self.hyperlink_url,
+        hyperlink_id = self.hyperlink_id,
+        tone_scoped = self.tone_scoped,
+        tone_fg_spec = fg_sp,
+        tone_bg_spec = bg_sp,
+        tone_wire_mode = self.tone_wire_mode,
+    };
+    return resolved.render_with(pol);
+};
+
+// Render with multi-slot ThemeRegistry fallback when terminal lacks OSC 44100.
+pro[exp] (ColoredString[bor])render_with_registry(pol[bor]: ColorPolicy, reg[bor]: ThemeRegistry): str = {
+    if (caps_has_palette_ns([bor]pol.caps)) {
+        return self.render_with(pol);
+    };
+    var[mut] fg_sp: str = self.tone_fg_spec;
+    var[mut] bg_sp: str = self.tone_bg_spec;
+    if (self.style.ns_slot != NS_NONE) {
+        var slot: int = math::from_u8(self.style.ns_slot);
+        var[mut] ri: int = 0;
+        while (ri < .len(reg.palettes)) {
+            if (reg.palettes[ri].slot == slot) {
+                fg_sp = resolve_tone_spec_ns(fg_sp, [bor]reg.palettes[ri], false);
+                bg_sp = resolve_tone_spec_ns(bg_sp, [bor]reg.palettes[ri], true);
+                break;
+            };
+            ri = ri + 1;
+        };
+    };
+    var[mut] resolved: ColoredString = {
+        input = self.input,
+        style = theme_registry_resolve_style(reg, [bor]self.style),
+        hyperlink_url = self.hyperlink_url,
+        hyperlink_id = self.hyperlink_id,
+        tone_scoped = self.tone_scoped,
+        tone_fg_spec = fg_sp,
+        tone_bg_spec = bg_sp,
+        tone_wire_mode = self.tone_wire_mode,
+    };
+    return resolved.render_with(pol);
+};
+
+// Render unconditionally with full truecolor and OSC 44xxx enabled.
+pro[exp] (ColoredString[bor])render_forced(): str = {
+    var pol: ColorPolicy = policy_term_full();
+    return self.render_with([bor]pol);
+};
+
+pro[exp] (ColoredString[bor])print(): non = {
+    var _w: str = std::io::write(self.render());
+    return;
+};
+
+pro[exp] (ColoredString[bor])println(): non = {
+    var _w: str = std::io::echo_str(self.render());
+    return;
+};
+
+pro[exp] (ColoredString[bor])eprint(): non = {
+    var _w: str = std::io::write_err(self.render());
+    return;
+};
+
+pro[exp] (ColoredString[bor])eprintln(): non = {
+    var _w: str = std::io::write_err(self.render() + "\n");
+    return;
+};

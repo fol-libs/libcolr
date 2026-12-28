@@ -1,0 +1,435 @@
+// Constructors, equality, model conversions, and manipulation methods on canonical 8-byte Color.
+
+fun[exp] color_default(): Color = {
+    return { kind = KIND_DEFAULT, r = 0, g = 0, b = 0, a = 255, tone = 0, tone_mode = TONE_MODE_DEFAULT };
+};
+
+fun[exp] color_index(idx: int): Color = {
+    return {
+        kind = KIND_INDEX,
+        r = math::to_u8(idx),
+        g = 0,
+        b = 0,
+        a = 255,
+        tone = 0,
+        tone_mode = TONE_MODE_DEFAULT,
+    };
+};
+
+fun[exp] color_rgb(r: int, g: int, b: int): Color = {
+    return {
+        kind = KIND_RGB,
+        r = math::to_u8(r),
+        g = math::to_u8(g),
+        b = math::to_u8(b),
+        a = 255,
+        tone = 0,
+        tone_mode = TONE_MODE_DEFAULT,
+    };
+};
+
+fun[exp] color_rgba(r: int, g: int, b: int, a: int): Color = {
+    return {
+        kind = KIND_RGB,
+        r = math::to_u8(r),
+        g = math::to_u8(g),
+        b = math::to_u8(b),
+        a = math::to_u8(a),
+        tone = 0,
+        tone_mode = TONE_MODE_DEFAULT,
+    };
+};
+
+fun[exp] color_from_rgb8(c: Rgb8): Color = {
+    return { kind = KIND_RGB, r = c.r, g = c.g, b = c.b, a = 255, tone = 0, tone_mode = TONE_MODE_DEFAULT };
+};
+
+fun[exp] color_from_rgba8(c: Rgba8): Color = {
+    return { kind = KIND_RGB, r = c.r, g = c.g, b = c.b, a = c.a, tone = 0, tone_mode = TONE_MODE_DEFAULT };
+};
+
+fun[exp] color_from_rgb(c: model::Rgb): Color = {
+    return {
+        kind = KIND_RGB,
+        r = channel::flt_to_u8(c.r),
+        g = channel::flt_to_u8(c.g),
+        b = channel::flt_to_u8(c.b),
+        a = 255,
+        tone = 0,
+        tone_mode = TONE_MODE_DEFAULT,
+    };
+};
+
+fun[exp] color_from_rgba(c: model::Rgba): Color = {
+    return {
+        kind = KIND_RGB,
+        r = channel::flt_to_u8(c.r),
+        g = channel::flt_to_u8(c.g),
+        b = channel::flt_to_u8(c.b),
+        a = channel::flt_to_u8(c.a),
+        tone = 0,
+        tone_mode = TONE_MODE_DEFAULT,
+    };
+};
+
+fun[exp] color_from_hsl(c: model::Hsl): Color = { return color_from_rgb(model::hsl_to_rgb(c)); };
+fun[exp] color_from_hsv(c: model::Hsv): Color = { return color_from_rgb(model::hsv_to_rgb(c)); };
+fun[exp] color_from_hsi(c: model::Hsi): Color = { return color_from_rgb(model::hsi_to_rgb(c)); };
+fun[exp] color_from_ehsi(c: model::EHsi): Color = { return color_from_rgb(model::ehsi_to_rgb(c)); };
+fun[exp] color_from_hwb(c: model::Hwb): Color = { return color_from_rgb(model::hwb_to_rgb(c)); };
+fun[exp] color_from_rgi(c: model::Rgi): Color = { return color_from_rgb(model::rgi_to_rgb(c)); };
+fun[exp] color_from_cmyk(c: model::Cmyk): Color = { return color_from_rgb(model::cmyk_to_rgb(c)); };
+fun[exp] color_from_xyz(c: model::Xyz): Color = { return color_from_rgb(model::xyz_to_rgb(c)); };
+fun[exp] color_from_xyy(c: model::XyY): Color = { return color_from_rgb(model::xyz_to_rgb(model::xyy_to_xyz(c))); };
+fun[exp] color_from_lms(c: model::Lms, lm: model::LmsModel): Color = { return color_from_rgb(model::xyz_to_rgb(model::lms_to_xyz(c, lm))); };
+fun[exp] color_from_lab(c: model::Lab): Color = { return color_from_rgb(model::lab_to_rgb(c)); };
+fun[exp] color_from_lab_d50(c: model::Lab): Color = { return color_from_rgb(model::lab_d50_to_rgb(c)); };
+fun[exp] color_from_lchab(c: model::Lchab): Color = { return color_from_rgb(model::lab_to_rgb(model::lchab_to_lab(c))); };
+fun[exp] color_from_luv(c: model::Luv): Color = { return color_from_rgb(model::luv_to_rgb(c)); };
+fun[exp] color_from_lchuv(c: model::Lchuv): Color = { return color_from_rgb(model::luv_to_rgb(model::lchuv_to_luv(c))); };
+fun[exp] color_from_oklab(c: model::Oklab): Color = { return color_from_rgb(model::oklab_to_rgb_gamut(c)); };
+fun[exp] color_from_oklch(c: model::Oklch): Color = { return color_from_rgb(model::oklch_to_rgb_gamut(c)); };
+fun[exp] color_from_oklrab(c: model::Oklrab): Color = { return color_from_rgb(model::oklab_to_rgb_gamut(model::oklrab_to_oklab(c))); };
+fun[exp] color_from_hsla(h: flt, s: flt, l: flt, a: flt): Color = {
+    return color_from_hsl({ h = h, s = s, l = l }).with_alpha(a);
+};
+fun[exp] color_from_hsva(h: flt, s: flt, v: flt, a: flt): Color = {
+    return color_from_hsv({ h = h, s = s, v = v }).with_alpha(a);
+};
+fun[exp] color_from_lchab_d50(c: model::Lchab): Color = { return color_from_lab_d50(model::lchab_to_lab(c)); };
+fun[exp] color_from_oklrch(c: model::Oklrch): Color = { return color_from_rgb(model::oklrch_to_rgb_gamut(c)); };
+
+fun[exp] color_from_ycbcr(c: model::YCbCr, m: model::YCbCrModel, rng: model::YCbCrRange): Color = {
+    return color_from_rgb(model::ycbcr_to_rgb(c, m, rng));
+};
+
+fun[exp] color_from_display_p3(r: flt, g: flt, b: flt): Color = {
+    var p3: space::RgbSpace = space::space_display_p3();
+    var srgb: space::RgbSpace = space::space_srgb();
+    var v: math::Vec3 = space::convert_rgb_space(math::vec3(r, g, b), [bor]p3, [bor]srgb, adapt::AdaptMethod::Bradford);
+    return color_from_rgb(model::rgb_from_vec(space::clip_perceptual(v, [bor]srgb)));
+};
+
+fun[exp] color_to_u32(c: Color): int = {
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    return .shl(math::from_u8(rgb.r), 24)
+    + .shl(math::from_u8(rgb.g), 16)
+    + .shl(math::from_u8(rgb.b), 8)
+    + math::from_u8(c.a);
+};
+
+fun[exp] color_from_u32(rgba: int): Color = {
+    return color_rgba(
+        .bit_and(.shr(rgba, 24), 255),
+        .bit_and(.shr(rgba, 16), 255),
+        .bit_and(.shr(rgba, 8), 255),
+        .bit_and(rgba, 255),
+    );
+};
+
+fun[exp] color_from_ansi256(idx: int): Color = { return color_index(idx); };
+fun[exp] color_from_ansi16(idx: int): Color = { return color_index(math::clamp_int(idx, 0, 15)); };
+
+fun[exp] color_gray(step: int): Color = {
+    return color_index(232 + math::clamp_int(step, 0, 23));
+};
+
+fun[exp] color_cube(r: int, g: int, b: int): Color = {
+    var ri: int = math::clamp_int(r, 0, 5);
+    var gi: int = math::clamp_int(g, 0, 5);
+    var bi: int = math::clamp_int(b, 0, 5);
+    return color_index(16 + (36 * ri) + (6 * gi) + bi);
+};
+
+fun[exp] color_from_name(name: str): Color / str = {
+    var v: int = named_u24(std::strn::to_lower(std::strn::trim(name)));
+    if (v < 0) { report "unknown named color"; };
+    return color_from_u24(v);
+};
+
+fun[exp] color_resolve_rgb8(c: Color): Rgb8 = {
+    if (c.kind == KIND_INDEX) {
+        var rgb: int = xterm256_u24(math::from_u8(c.r));
+        return {
+            r = math::to_u8(u24_r(rgb)),
+            g = math::to_u8(u24_g(rgb)),
+            b = math::to_u8(u24_b(rgb)),
+        };
+    };
+    return { r = c.r, g = c.g, b = c.b };
+};
+
+fun[exp] color_eq(a[bor]: Color, b[bor]: Color): bol = {
+    if (a.kind != b.kind or a.a != b.a or a.tone != b.tone) { return false; };
+    if (math::from_u16(a.tone) > 0 and a.tone_mode != b.tone_mode) { return false; };
+    if (a.kind == KIND_DEFAULT) { return true; };
+    if (a.kind == KIND_INDEX) { return a.r == b.r; };
+    return a.r == b.r and a.g == b.g and a.b == b.b;
+};
+
+fun[exp] color_sgr_eq(a[bor]: Color, b[bor]: Color): bol = {
+    if (a.kind != b.kind) { return false; };
+    if (a.tone != b.tone) { return false; };
+    if (math::from_u16(a.tone) > 0 and a.tone_mode != b.tone_mode) { return false; };
+    if (a.kind == KIND_DEFAULT) { return true; };
+    if (a.kind == KIND_INDEX) { return a.r == b.r; };
+    return a.r == b.r and a.g == b.g and a.b == b.b;
+};
+
+fun[exp] color_is_default(c[bor]: Color): bol = { return c.kind == KIND_DEFAULT; };
+fun[exp] color_is_index(c[bor]: Color): bol = { return c.kind == KIND_INDEX; };
+fun[exp] color_is_rgb(c[bor]: Color): bol = { return c.kind == KIND_RGB; };
+fun[exp] color_has_tone(c[bor]: Color): bol = { return math::from_u16(c.tone) > 0; };
+
+fun[exp] color_index_val(c[bor]: Color): int = {
+    return math::from_u8(c.r);
+};
+
+// Receiver methods on Color.
+fun[exp] (Color)to_rgb8(): Rgb8 = { return color_resolve_rgb8(self); };
+fun[exp] (Color)to_rgba8(): Rgba8 = {
+    var c: Rgb8 = color_resolve_rgb8(self);
+    return { r = c.r, g = c.g, b = c.b, a = self.a };
+};
+
+fun[exp] (Color)to_rgb(): model::Rgb = {
+    var c: Rgb8 = color_resolve_rgb8(self);
+    return {
+        r = channel::u8_to_flt(c.r),
+        g = channel::u8_to_flt(c.g),
+        b = channel::u8_to_flt(c.b),
+    };
+};
+
+fun[exp] (Color)to_rgba(): model::Rgba = {
+    var c: Rgb8 = color_resolve_rgb8(self);
+    return {
+        r = channel::u8_to_flt(c.r),
+        g = channel::u8_to_flt(c.g),
+        b = channel::u8_to_flt(c.b),
+        a = channel::u8_to_flt(self.a),
+    };
+};
+
+fun[exp] (Color)to_hsl(): model::Hsl = { return model::rgb_to_hsl(self.to_rgb()); };
+fun[exp] (Color)to_hsv(): model::Hsv = { return model::rgb_to_hsv(self.to_rgb()); };
+fun[exp] (Color)to_hsi(): model::Hsi = { return model::rgb_to_hsi(self.to_rgb()); };
+fun[exp] (Color)to_ehsi(): model::EHsi = { return model::rgb_to_ehsi(self.to_rgb()); };
+fun[exp] (Color)to_hwb(): model::Hwb = { return model::rgb_to_hwb(self.to_rgb()); };
+fun[exp] (Color)to_rgi(): model::Rgi = { return model::rgb_to_rgi(self.to_rgb()); };
+fun[exp] (Color)to_cmyk(): model::Cmyk = { return model::rgb_to_cmyk(self.to_rgb()); };
+fun[exp] (Color)to_xyz(): model::Xyz = { return model::rgb_to_xyz(self.to_rgb()); };
+fun[exp] (Color)to_xyy(): model::XyY = { return model::rgb_to_xyy(self.to_rgb()); };
+fun[exp] (Color)to_lms(lm: model::LmsModel): model::Lms = { return model::rgb_to_lms(self.to_rgb(), lm); };
+fun[exp] (Color)to_ycbcr(m: model::YCbCrModel, rng: model::YCbCrRange): model::YCbCr = { return model::rgb_to_ycbcr(self.to_rgb(), m, rng); };
+fun[exp] (Color)to_lab(): model::Lab = { return model::rgb_to_lab(self.to_rgb()); };
+fun[exp] (Color)to_lab_d50(): model::Lab = { return model::rgb_to_lab_d50(self.to_rgb()); };
+fun[exp] (Color)to_lchab_d50(): model::Lchab = { return model::lab_to_lchab(self.to_lab_d50()); };
+fun[exp] (Color)to_lchab(): model::Lchab = { return model::lab_to_lchab(self.to_lab()); };
+fun[exp] (Color)to_luv(): model::Luv = { return model::rgb_to_luv(self.to_rgb()); };
+fun[exp] (Color)to_lchuv(): model::Lchuv = { return model::luv_to_lchuv(self.to_luv()); };
+fun[exp] (Color)to_oklab(): model::Oklab = { return model::rgb_to_oklab(self.to_rgb()); };
+fun[exp] (Color)to_oklch(): model::Oklch = { return model::rgb_to_oklch(self.to_rgb()); };
+fun[exp] (Color)to_oklrab(): model::Oklrab = { return model::oklab_to_oklrab(self.to_oklab()); };
+fun[exp] (Color)to_oklrch(): model::Oklrch = { return model::rgb_to_oklrch(self.to_rgb()); };
+
+fun[exp] (Color)to_display_p3(): math::Vec3 = {
+    var r: model::Rgb = self.to_rgb();
+    var src: space::RgbSpace = space::space_srgb();
+    var dst: space::RgbSpace = space::space_display_p3();
+    return space::convert_rgb_space(math::vec3(r.r, r.g, r.b), [bor]src, [bor]dst, adapt::AdaptMethod::Bradford);
+};
+
+fun[exp] (Color)to_hex(): str = { return format_hex(self); };
+fun[exp] (Color)to_hex_upper(): str = { return format_hex_upper(self); };
+fun[exp] (Color)to_hex_alpha(): str = { return format_hex_alpha(self); };
+fun[exp] (Color)to_hex_short(): str = { return format_hex_short(self); };
+fun[exp] (Color)to_css_rgb(): str = { return format_css_rgb(self); };
+fun[exp] (Color)to_css_rgba(): str = { return format_css_rgba(self); };
+fun[exp] (Color)to_css_hsl(): str = { return format_css_hsl(self); };
+fun[exp] (Color)to_css_hsla(): str = { return format_css_hsla(self); };
+fun[exp] (Color)to_css_hsv(): str = { return format_css_hsv(self); };
+fun[exp] (Color)to_css_hsva(): str = { return format_css_hsva(self); };
+fun[exp] (Color)to_css_hwb(): str = { return format_css_hwb(self); };
+fun[exp] (Color)to_css_oklab(): str = { return format_css_oklab(self); };
+fun[exp] (Color)to_css_oklch(): str = { return format_css_oklch(self); };
+fun[exp] (Color)to_oklrab_str(): str = { return format_oklrab(self); };
+fun[exp] (Color)to_oklrch_str(): str = { return format_oklrch(self); };
+fun[exp] (Color)to_css_lab(): str = { return format_css_lab(self); };
+fun[exp] (Color)to_css_lch(): str = { return format_css_lch(self); };
+fun[exp] (Color)to_css_cmyk(): str = { return format_css_cmyk(self); };
+fun[exp] (Color)to_css_color4(space_name: str): str / str = {
+    var s: str = format_css_color4(self, space_name) || report;
+    return s;
+};
+fun[exp] (Color)to_x11_rgb(): str = { return format_x11_rgb(self); };
+fun[exp] (Color)to_tok(): str = { return color_to_tok([bor]self); };
+fun[exp] (Color)to_ansi_fg_truecolor(): str = { return format_ansi_fg_truecolor(self); };
+fun[exp] (Color)to_ansi_bg_truecolor(): str = { return format_ansi_bg_truecolor(self); };
+fun[exp] (Color)to_ansi_fg_256(): str = { return format_ansi_fg_256(self); };
+fun[exp] (Color)to_ansi_bg_256(): str = { return format_ansi_bg_256(self); };
+
+fun[exp] (Color)with_alpha(a: flt): Color = {
+    var[mut] out: Color = self;
+    out.a = channel::flt_to_u8(a);
+    return out;
+};
+
+fun[exp] (Color)with_tone(t: int): Color = {
+    var[mut] out: Color = self;
+    out.tone = math::to_u16(math::clamp_int(t, 0, 255) + 1);
+    return out;
+};
+
+fun[exp] (Color)with_tone_mode(t: int, mode: u8): Color = {
+    var[mut] out: Color = self;
+    out.tone = math::to_u16(math::clamp_int(t, 0, 255) + 1);
+    out.tone_mode = mode;
+    return out;
+};
+
+fun[exp] (Color)clear_tone(): Color = {
+    var[mut] out: Color = self;
+    out.tone = 0;
+    out.tone_mode = TONE_MODE_DEFAULT;
+    return out;
+};
+
+fun[exp] tone_mode_to_wire(mode: u8): int = {
+    if (mode == TONE_MODE_OKLCH) { return WIRE_TONE_OKLCH; };
+    if (mode == TONE_MODE_SRGB) { return WIRE_TONE_SRGB; };
+    return WIRE_TONE_OKLAB;
+};
+
+fun[exp] (Color)bake_tone(): Color = {
+    var t1: int = math::from_u16(self.tone);
+    if (t1 <= 0 or self.kind == KIND_DEFAULT) { return self; };
+    var res: int = apply_color_tone(color_to_u24(self), t1, tone_mode_to_wire(self.tone_mode));
+    var[mut] out: Color = color_from_u24(res);
+    out.a = self.a;
+    return out;
+};
+
+// HSL and OKLCH color manipulation methods.
+fun[exp] (Color)lighten(amt: flt): Color = {
+    if (amt != amt or (amt - amt) != 0.0) { return self; };
+    var h: model::Hsl = self.to_hsl();
+    var[mut] out: Color = color_from_hsl({ h = h.h, s = h.s, l = math::clamp01(h.l + amt) });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)darken(amt: flt): Color = {
+    return self.lighten(0.0 - amt);
+};
+
+fun[exp] (Color)lighten_oklch(amt: flt): Color = {
+    if (amt != amt or (amt - amt) != 0.0) { return self; };
+    var c: model::Oklch = self.to_oklch();
+    var[mut] out: Color = color_from_oklch({ l = math::clamp01(c.l + amt), c = c.c, h = c.h });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)darken_oklch(amt: flt): Color = {
+    return self.lighten_oklch(0.0 - amt);
+};
+
+fun[exp] (Color)saturate(amt: flt): Color = {
+    if (amt != amt or (amt - amt) != 0.0) { return self; };
+    var h: model::Hsl = self.to_hsl();
+    var[mut] out: Color = color_from_hsl({ h = h.h, s = math::clamp01(h.s + amt), l = h.l });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)desaturate(amt: flt): Color = {
+    return self.saturate(0.0 - amt);
+};
+
+fun[exp] (Color)saturate_oklch(amt: flt): Color = {
+    if (amt != amt or (amt - amt) != 0.0) { return self; };
+    var c: model::Oklch = self.to_oklch();
+    var[mut] out: Color = color_from_oklch({ l = c.l, c = math::max_flt(0.0, c.c + amt), h = c.h });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)desaturate_oklch(amt: flt): Color = {
+    return self.saturate_oklch(0.0 - amt);
+};
+
+fun[exp] (Color)fade_in(amt: flt): Color = {
+    if (amt != amt or (amt - amt) != 0.0) { return self; };
+    return self.with_alpha(math::clamp01(channel::u8_to_flt(self.a) + amt));
+};
+
+fun[exp] (Color)fade_out(amt: flt): Color = {
+    if (amt != amt or (amt - amt) != 0.0) { return self; };
+    return self.with_alpha(math::clamp01(channel::u8_to_flt(self.a) - amt));
+};
+
+fun[exp] (Color)mix(other: Color, frac: flt): Color = {
+    return color_mix(self, other, frac);
+};
+
+fun[exp] (Color)mix_in(other: Color, frac: flt, mix_space: u8, hue_mode: u8): Color = {
+    return color_mix_in(self, other, frac, mix_space, hue_mode);
+};
+
+fun[exp] (Color)rotate_hue(deg: flt): Color = {
+    if (deg != deg or (deg - deg) != 0.0) { return self; };
+    var h: model::Hsl = self.to_hsl();
+    var[mut] out: Color = color_from_hsl({ h = math::wrap_deg(h.h + deg), s = h.s, l = h.l });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)rotate_hue_oklch(deg: flt): Color = {
+    if (deg != deg or (deg - deg) != 0.0) { return self; };
+    var c: model::Oklch = self.to_oklch();
+    var[mut] out: Color = color_from_oklch({ l = c.l, c = c.c, h = math::wrap_deg(c.h + deg) });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)complement(): Color = {
+    return self.rotate_hue(180.0);
+};
+
+fun[exp] (Color)grayscale(): Color = {
+    var c: model::Oklab = self.to_oklab();
+    var[mut] out: Color = color_from_oklab({ l = c.l, a = 0.0, b = 0.0 });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)grayscale_luma(): Color = {
+    var r: model::Rgb = self.to_rgb();
+    var y: flt = (0.2126 * r.r) + (0.7152 * r.g) + (0.0722 * r.b);
+    var[mut] out: Color = color_from_rgb({ r = y, g = y, b = y });
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)invert(): Color = {
+    var c: Rgb8 = color_resolve_rgb8(self);
+    return color_rgba(
+        255 - math::from_u8(c.r),
+        255 - math::from_u8(c.g),
+        255 - math::from_u8(c.b),
+        math::from_u8(self.a),
+    );
+};
+
+fun[exp] (Color)tint(amt: flt): Color = {
+    var[mut] out: Color = color_mix(self.with_alpha(1.0), color_rgb(255, 255, 255), amt);
+    out.a = self.a;
+    return out;
+};
+
+fun[exp] (Color)shade(amt: flt): Color = {
+    var[mut] out: Color = color_mix(self.with_alpha(1.0), color_rgb(0, 0, 0), amt);
+    out.a = self.a;
+    return out;
+};

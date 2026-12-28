@@ -1,0 +1,68 @@
+// Channel normalization and angular hue interpolation utilities.
+
+use math: loc = {"../math"};
+
+con[exp] HUE_SHORTER: u8 = 0;
+con[exp] HUE_LONGER: u8 = 1;
+con[exp] HUE_INCREASING: u8 = 2;
+con[exp] HUE_DECREASING: u8 = 3;
+
+fun[exp] u8_to_flt(v: u8): flt = {
+    return .int_to_flt(math::from_u8(v)) / 255.0;
+};
+
+fun[exp] flt_to_u8(v: flt): u8 = {
+    return math::to_u8(math::round_int(math::clamp01(v) * 255.0));
+};
+
+fun[exp] u16_to_flt(v: u16): flt = {
+    return .int_to_flt(math::from_u16(v)) / 65535.0;
+};
+
+fun[exp] flt_to_u16(v: flt): u16 = {
+    return math::to_u16(math::round_int(math::clamp01(v) * 65535.0));
+};
+
+fun[exp] u8_to_u16(v: u8): u16 = {
+    return math::to_u16(math::from_u8(v) * 257);
+};
+
+fun[exp] u16_to_u8(v: u16): u8 = {
+    return math::to_u8((math::from_u16(v) + 128) / 257);
+};
+
+fun[exp] wrap_hue_deg(deg: flt): flt = {
+    return math::wrap_deg(deg);
+};
+
+fun[exp] shortest_hue_delta(h1: flt, h2: flt): flt = {
+    var d: flt = math::wrap_deg(h2) - math::wrap_deg(h1);
+    if (d > 180.0) { return d - 360.0; };
+    if (d < 0.0 - 180.0) { return d + 360.0; };
+    return d;
+};
+
+// Interpolate hue angles in degrees using CSS Color 4 hue interpolation rules.
+fun[exp] interp_hue(h1_in: flt, h2_in: flt, t: flt, mode: u8): flt = {
+    var a: flt = math::wrap_deg(h1_in);
+    var[mut] b: flt = math::wrap_deg(h2_in);
+    var d: flt = b - a;
+    if (mode == HUE_SHORTER) {
+        if (d > 180.0) {
+            b = b - 360.0;
+        } else if (d < 0.0 - 180.0) {
+            b = b + 360.0;
+        };
+    } else if (mode == HUE_LONGER) {
+        if (d > 0.0 and d < 180.0) {
+            b = b - 360.0;
+        } else if (d > 0.0 - 180.0 and d <= 0.0) {
+            b = b + 360.0;
+        };
+    } else if (mode == HUE_INCREASING) {
+        if (b < a) { b = b + 360.0; };
+    } else if (mode == HUE_DECREASING) {
+        if (b > a) { b = b - 360.0; };
+    };
+    return math::wrap_deg(a + ((b - a) * t));
+};

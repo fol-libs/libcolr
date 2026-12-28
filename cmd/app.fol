@@ -1,0 +1,21 @@
+// CLI help and version strings for libcolr.
+
+fun[exp] help_text(): str = {
+    return "libcolr " + libcolr::VERSION + " - pure-FOL color science, conversion, and terminal styling\n\n"
+    + "Usage:\n"
+    + "  libcolr info <color>\n"
+    + "  libcolr convert <format> <color>  (hex|rgb|hsl|hsv|hwb|oklab|oklch|oklrab|oklrch|lab|lch|cmyk|x11|srgb|display-p3|xyz|ansi256|ansi-fg|...)\n"
+    + "  libcolr mix <c1> <c2> [--space oklab|oklch|lab|lch|hsl|srgb|linear] [--hue shorter|longer|increasing|decreasing] [--fraction 0.5]\n"
+    + "  libcolr gradient <c1> <c2> [--steps N] [--space oklab|oklch|lab|lch|hsl|srgb|linear] [--hue shorter|longer|increasing|decreasing]\n"
+    + "  libcolr distinct <N> [--seed S] [--metric ciede2000|cie76|oklab]\n"
+    + "  libcolr contrast <fg> <bg>\n"
+    + "  libcolr paint [--] <text> [--fg C] [--bg C] [--style S] [--tone T] [--tone-mode M] [--bg-tone T] [--bg-tone-mode M] [--ns N] [--fg-alpha P] [--bg-alpha P] [--force]\n"
+    + "  libcolr tone-ramp <color|idx|def|fg|bg> [--mode oklab|oklch|srgb] [--live] [--force]\n"
+    + "  libcolr ns-demo [--reset] [--force]\n"
+    + "  libcolr probe [--live]\n"
+    + "  libcolr help | version | [--help] [--version]";
+};
+
+fun[exp] version_text(): str = {
+    return "libcolr " + libcolr::VERSION;
+};

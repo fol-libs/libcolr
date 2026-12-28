@@ -1,0 +1,271 @@
+// Polar device-dependent RGB models: HSV, HSL, HSI, eHSI (gamut-safe), and HWB.
+
+typ[exp] Hsv()(ColorModel, GamutCheck): rec = {
+    h: flt,
+    s: flt,
+    v: flt,
+};
+
+typ[exp] Hsl()(ColorModel, GamutCheck): rec = {
+    h: flt,
+    s: flt,
+    l: flt,
+};
+
+typ[exp] Hsi()(ColorModel, GamutCheck): rec = {
+    h: flt,
+    s: flt,
+    i: flt,
+};
+
+typ[exp] EHsi()(ColorModel, GamutCheck): rec = {
+    h: flt,
+    s: flt,
+    i: flt,
+};
+
+typ[exp] Hwb()(ColorModel, GamutCheck): rec = {
+    h: flt,
+    w: flt,
+    b: flt,
+};
+
+fun[exp] hsv_new(h: flt, s: flt, v: flt): Hsv = {
+    return { h = math::wrap_deg(h), s = s, v = v };
+};
+
+fun[exp] hsl_new(h: flt, s: flt, l: flt): Hsl = {
+    return { h = math::wrap_deg(h), s = s, l = l };
+};
+
+fun[exp] hsi_new(h: flt, s: flt, i: flt): Hsi = {
+    return { h = math::wrap_deg(h), s = s, i = i };
+};
+
+fun[exp] ehsi_new(h: flt, s: flt, i: flt): EHsi = {
+    return { h = math::wrap_deg(h), s = s, i = i };
+};
+
+fun[exp] hwb_new(h: flt, w: flt, b: flt): Hwb = {
+    return { h = math::wrap_deg(h), w = w, b = b };
+};
+
+fun hexcone_hue(r: flt, g: flt, b: flt, cmax: flt, delta: flt): flt = {
+    if (delta <= 0.000000000001) { return 0.0; };
+    var[mut] h: flt = 0.0;
+    if (cmax == r) {
+        h = 60.0 * math::fmod_pos((g - b) / delta, 6.0);
+    } else if (cmax == g) {
+        h = 60.0 * (((b - r) / delta) + 2.0);
+    } else {
+        h = 60.0 * (((r - g) / delta) + 4.0);
+    };
+    return math::wrap_deg(h);
+};
+
+fun hexcone_rgb(h_deg: flt, chroma: flt, match_val: flt): Rgb = {
+    var h: flt = math::wrap_deg(h_deg) / 60.0;
+    var x: flt = chroma * (1.0 - math::abs_flt(math::fmod_pos(h, 2.0) - 1.0));
+    var[mut] r: flt = 0.0;
+    var[mut] g: flt = 0.0;
+    var[mut] b: flt = 0.0;
+    if (h < 1.0) {
+        r = chroma;
+        g = x;
+    } else if (h < 2.0) {
+        r = x;
+        g = chroma;
+    } else if (h < 3.0) {
+        g = chroma;
+        b = x;
+    } else if (h < 4.0) {
+        g = x;
+        b = chroma;
+    } else if (h < 5.0) {
+        r = x;
+        b = chroma;
+    } else {
+        r = chroma;
+        b = x;
+    };
+    return { r = r + match_val, g = g + match_val, b = b + match_val };
+};
+
+// --- HSV ---
+
+fun[exp] rgb_to_hsv(c: Rgb): Hsv = {
+    var cmax: flt = math::max_flt(c.r, math::max_flt(c.g, c.b));
+    var cmin: flt = math::min_flt(c.r, math::min_flt(c.g, c.b));
+    var delta: flt = cmax - cmin;
+    var h: flt = hexcone_hue(c.r, c.g, c.b, cmax, delta);
+    var[mut] s: flt = 0.0;
+    if (cmax > 0.000000000001) { s = math::clamp01(delta / cmax); };
+    return { h = h, s = s, v = cmax };
+};
+
+fun[exp] hsv_to_rgb(c: Hsv): Rgb = {
+    var s: flt = math::clamp01(c.s);
+    var v: flt = math::clamp01(c.v);
+    var chroma: flt = v * s;
+    return hexcone_rgb(c.h, chroma, v - chroma);
+};
+
+fun[exp] (Hsv)to_srgb_vec(): math::Vec3 = { return hsv_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Hsv)in_gamut(): bol = {
+    return self.h == self.h and (self.h - self.h) == 0.0
+    and self.s >= 0.0 and self.s <= 1.0 and self.v >= 0.0 and self.v <= 1.0;
+};
+
+// --- HSL ---
+
+fun[exp] rgb_to_hsl(c: Rgb): Hsl = {
+    var cmax: flt = math::max_flt(c.r, math::max_flt(c.g, c.b));
+    var cmin: flt = math::min_flt(c.r, math::min_flt(c.g, c.b));
+    var delta: flt = cmax - cmin;
+    var l: flt = (cmax + cmin) * 0.5;
+    var h: flt = hexcone_hue(c.r, c.g, c.b, cmax, delta);
+    var[mut] s: flt = 0.0;
+    if (delta > 0.000000000001) {
+        var denom: flt = 1.0 - math::abs_flt((2.0 * l) - 1.0);
+        if (denom > 0.000000000001) { s = delta / denom; };
+    };
+    return { h = h, s = math::clamp01(s), l = math::clamp01(l) };
+};
+
+fun[exp] hsl_to_rgb(c: Hsl): Rgb = {
+    var s: flt = math::clamp01(c.s);
+    var l: flt = math::clamp01(c.l);
+    var chroma: flt = (1.0 - math::abs_flt((2.0 * l) - 1.0)) * s;
+    return hexcone_rgb(c.h, chroma, l - (chroma * 0.5));
+};
+
+fun[exp] (Hsl)to_srgb_vec(): math::Vec3 = { return hsl_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Hsl)in_gamut(): bol = {
+    return self.h == self.h and (self.h - self.h) == 0.0
+    and self.s >= 0.0 and self.s <= 1.0 and self.l >= 0.0 and self.l <= 1.0;
+};
+
+// --- HSI (trigonometric undistorted hue) ---
+
+fun[exp] rgb_to_hsi(c: Rgb): Hsi = {
+    var i: flt = (c.r + c.g + c.b) / 3.0;
+    var cmin: flt = math::min_flt(c.r, math::min_flt(c.g, c.b));
+    var[mut] s: flt = 0.0;
+    if (i > 0.000000000001) {
+        s = 1.0 - (cmin / i);
+    };
+    var alpha: flt = 0.5 * ((2.0 * c.r) - c.g - c.b);
+    var beta: flt = (0.8660254037844386) * (c.g - c.b);
+    var[mut] h: flt = 0.0;
+    if (math::abs_flt(alpha) > 0.000000000001 or math::abs_flt(beta) > 0.000000000001) {
+        h = math::wrap_deg(math::rad_to_deg(.atan2(beta, alpha)));
+    };
+    return { h = h, s = math::clamp01(s), i = math::clamp01(i) };
+};
+
+fun[exp] hsi_to_rgb(c: Hsi): Rgb = {
+    var h: flt = math::wrap_deg(c.h);
+    var s: flt = math::clamp01(c.s);
+    var i: flt = math::clamp01(c.i);
+    if (h < 120.0) {
+        var hr: flt = math::deg_to_rad(h);
+        var b: flt = i * (1.0 - s);
+        var r: flt = i * (1.0 + ((s * .cos(hr)) / .cos(math::deg_to_rad(60.0) - hr)));
+        var g: flt = (3.0 * i) - (r + b);
+        return { r = r, g = g, b = b };
+    };
+    if (h < 240.0) {
+        var hr: flt = math::deg_to_rad(h - 120.0);
+        var r: flt = i * (1.0 - s);
+        var g: flt = i * (1.0 + ((s * .cos(hr)) / .cos(math::deg_to_rad(60.0) - hr)));
+        var b: flt = (3.0 * i) - (r + g);
+        return { r = r, g = g, b = b };
+    };
+    var hr: flt = math::deg_to_rad(h - 240.0);
+    var g: flt = i * (1.0 - s);
+    var b: flt = i * (1.0 + ((s * .cos(hr)) / .cos(math::deg_to_rad(60.0) - hr)));
+    var r: flt = (3.0 * i) - (g + b);
+    return { r = r, g = g, b = b };
+};
+
+fun[exp] (Hsi)to_srgb_vec(): math::Vec3 = { return hsi_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Hsi)in_gamut(): bol = {
+    return self.h == self.h and (self.h - self.h) == 0.0
+    and self.s >= 0.0 and self.s <= 1.0 and self.i >= 0.0 and self.i <= 1.0 and hsi_to_rgb(self).in_gamut();
+};
+
+// --- eHSI (extended HSI with saturation rescaled to remain strictly inside RGB gamut) ---
+
+fun ehsi_max_sat(h_deg: flt, intensity: flt): flt = {
+    var i: flt = math::clamp01(intensity);
+    if (i <= 0.000000001 or i >= 0.999999999) { return 0.0; };
+    var[mut] eff_h: flt = math::fmod_pos(h_deg, 120.0);
+    if (eff_h > 60.0) { eff_h = 120.0 - eff_h; };
+    var hr: flt = math::deg_to_rad(eff_h);
+    var cos_num: flt = .cos(math::deg_to_rad(60.0) - hr);
+    var cos_h: flt = .cos(hr);
+    var lim_hi: flt = ((1.0 - i) * cos_num) / (i * cos_h);
+    return math::clamp01(math::min_flt(1.0, lim_hi));
+};
+
+fun[exp] rgb_to_ehsi(c: Rgb): EHsi = {
+    var hsi: Hsi = rgb_to_hsi(c);
+    var smax: flt = ehsi_max_sat(hsi.h, hsi.i);
+    if (smax <= 0.000000001) {
+        return { h = hsi.h, s = 0.0, i = hsi.i };
+    };
+    return { h = hsi.h, s = math::clamp01(hsi.s / smax), i = hsi.i };
+};
+
+fun[exp] ehsi_to_rgb(c: EHsi): Rgb = {
+    var smax: flt = ehsi_max_sat(c.h, c.i);
+    var hsi: Hsi = { h = c.h, s = math::clamp01(c.s) * smax, i = math::clamp01(c.i) };
+    return rgb_clamp(hsi_to_rgb(hsi));
+};
+
+fun[exp] (EHsi)to_srgb_vec(): math::Vec3 = { return ehsi_to_rgb(self).to_srgb_vec(); };
+fun[exp] (EHsi)in_gamut(): bol = {
+    return self.h == self.h and (self.h - self.h) == 0.0
+    and self.s >= 0.0 and self.s <= 1.0 and self.i >= 0.0 and self.i <= 1.0;
+};
+
+// --- HWB ---
+
+fun[exp] rgb_to_hwb(c: Rgb): Hwb = {
+    var cmax: flt = math::max_flt(c.r, math::max_flt(c.g, c.b));
+    var cmin: flt = math::min_flt(c.r, math::min_flt(c.g, c.b));
+    var h: flt = hexcone_hue(c.r, c.g, c.b, cmax, cmax - cmin);
+    return { h = h, w = math::clamp01(cmin), b = math::clamp01(1.0 - cmax) };
+};
+
+fun[exp] hwb_to_rgb(c: Hwb): Rgb = {
+    var[mut] w: flt = c.w;
+    if (w != w or w < 0.0) { w = 0.0; };
+    var[mut] b: flt = c.b;
+    if (b != b or b < 0.0) { b = 0.0; };
+    var w_inf: bol = (w - w) != 0.0;
+    var b_inf: bol = (b - b) != 0.0;
+    if (w_inf and b_inf) { return { r = 0.5, g = 0.5, b = 0.5 }; };
+    if (w_inf) { return { r = 1.0, g = 1.0, b = 1.0 }; };
+    if (b_inf) { return { r = 0.0, g = 0.0, b = 0.0 }; };
+    if (w >= 1.0 or b >= 1.0 or (w + b) >= 1.0) {
+        var m: flt = math::max_flt(w, b);
+        var wn: flt = w / m;
+        var bn: flt = b / m;
+        var gray: flt = wn / (wn + bn);
+        return { r = gray, g = gray, b = gray };
+    };
+    var pure: Rgb = hsv_to_rgb({ h = c.h, s = 1.0, v = 1.0 });
+    var scale: flt = 1.0 - w - b;
+    return {
+        r = (pure.r * scale) + w,
+        g = (pure.g * scale) + w,
+        b = (pure.b * scale) + w,
+    };
+};
+
+fun[exp] (Hwb)to_srgb_vec(): math::Vec3 = { return hwb_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Hwb)in_gamut(): bol = {
+    return self.h == self.h and (self.h - self.h) == 0.0
+    and self.w >= 0.0 and self.w <= 1.0 and self.b >= 0.0 and self.b <= 1.0 and (self.w + self.b) <= 1.000001;
+};

@@ -1,0 +1,193 @@
+// Multi-space color mixing (7 spaces, 4 CSS hue interpolation modes) and multi-stop gradients.
+
+con[exp] MIX_SRGB: u8 = 0;
+con[exp] MIX_LINEAR_RGB: u8 = 1;
+con[exp] MIX_HSL: u8 = 2;
+con[exp] MIX_LAB: u8 = 3;
+con[exp] MIX_LCHAB: u8 = 4;
+con[exp] MIX_OKLAB: u8 = 5;
+con[exp] MIX_OKLCH: u8 = 6;
+
+typ[exp] GradientStop: rec = {
+    pos: flt,
+    color: Color,
+};
+
+typ[exp] Gradient: rec = {
+    stops: vec[GradientStop],
+    space: u8,
+    hue_mode: u8,
+};
+
+fun interp_polar_hue(h1: flt, p1: bol, h2: flt, p2: bol, t: flt, hue_mode: u8): flt = {
+    if (p1 and p2) { return 0.0; };
+    if (p1) { return h2; };
+    if (p2) { return h1; };
+    return channel::interp_hue(h1, h2, t, hue_mode);
+};
+
+fun[exp] color_mix_in(a: Color, b: Color, frac: flt, mix_space: u8, hue_mode: u8): Color = {
+    var t: flt = math::clamp01(frac);
+    var aa: flt = channel::u8_to_flt(a.a);
+    var ba: flt = channel::u8_to_flt(b.a);
+    var oa_f: flt = math::lerp(aa, ba, t);
+    var out_a: u8 = channel::flt_to_u8(oa_f);
+    if (oa_f <= 0.000000001) {
+        return color_rgba(0, 0, 0, 0);
+    };
+    var wa: flt = (1.0 - t) * aa;
+    var wb: flt = t * ba;
+    var eff_t: flt = wb / (wa + wb);
+    var[mut] res: Color = color_default();
+    if (mix_space == MIX_SRGB) {
+        var ra: model::Rgb = a.to_rgb();
+        var rb: model::Rgb = b.to_rgb();
+        res = color_from_rgb({
+            r = math::lerp(ra.r, rb.r, eff_t),
+            g = math::lerp(ra.g, rb.g, eff_t),
+            b = math::lerp(ra.b, rb.b, eff_t),
+        });
+    } else if (mix_space == MIX_LINEAR_RGB) {
+        var la: model::Rgb = model::rgb_to_linear(a.to_rgb());
+        var lb: model::Rgb = model::rgb_to_linear(b.to_rgb());
+        res = color_from_rgb(model::rgb_from_linear({
+            r = math::lerp(la.r, lb.r, eff_t),
+            g = math::lerp(la.g, lb.g, eff_t),
+            b = math::lerp(la.b, lb.b, eff_t),
+        }));
+    } else if (mix_space == MIX_HSL) {
+        var ha: model::Hsl = a.to_hsl();
+        var hb: model::Hsl = b.to_hsl();
+        var pa: bol = ha.s < 0.000001 or ha.l <= 0.000001 or ha.l >= 0.999999 or aa <= 0.000000001;
+        var pb: bol = hb.s < 0.000001 or hb.l <= 0.000001 or hb.l >= 0.999999 or ba <= 0.000000001;
+        var h: flt = interp_polar_hue(ha.h, pa, hb.h, pb, t, hue_mode);
+        res = color_from_hsl({ h = h, s = math::lerp(ha.s, hb.s, eff_t), l = math::lerp(ha.l, hb.l, eff_t) });
+    } else if (mix_space == MIX_LAB) {
+        var la: model::Lab = a.to_lab();
+        var lb: model::Lab = b.to_lab();
+        res = color_from_lab({
+            l = math::lerp(la.l, lb.l, eff_t),
+            a = math::lerp(la.a, lb.a, eff_t),
+            b = math::lerp(la.b, lb.b, eff_t),
+        });
+    } else if (mix_space == MIX_LCHAB) {
+        var la: model::Lchab = a.to_lchab();
+        var lb: model::Lchab = b.to_lchab();
+        var pa: bol = la.c < 0.0001 or aa <= 0.000000001;
+        var pb: bol = lb.c < 0.0001 or ba <= 0.000000001;
+        var h: flt = interp_polar_hue(la.h, pa, lb.h, pb, t, hue_mode);
+        res = color_from_lchab({ l = math::lerp(la.l, lb.l, eff_t), c = math::lerp(la.c, lb.c, eff_t), h = h });
+    } else if (mix_space == MIX_OKLCH) {
+        var oa: model::Oklch = a.to_oklch();
+        var ob: model::Oklch = b.to_oklch();
+        var pa: bol = oa.c < 0.0001 or aa <= 0.000000001;
+        var pb: bol = ob.c < 0.0001 or ba <= 0.000000001;
+        var h: flt = interp_polar_hue(oa.h, pa, ob.h, pb, t, hue_mode);
+        res = color_from_oklch({ l = math::lerp(oa.l, ob.l, eff_t), c = math::lerp(oa.c, ob.c, eff_t), h = h });
+    } else {
+        var oa: model::Oklab = a.to_oklab();
+        var ob: model::Oklab = b.to_oklab();
+        res = color_from_oklab({
+            l = math::lerp(oa.l, ob.l, eff_t),
+            a = math::lerp(oa.a, ob.a, eff_t),
+            b = math::lerp(oa.b, ob.b, eff_t),
+        });
+    };
+    res.a = out_a;
+    return res;
+};
+
+fun[exp] color_mix(a: Color, b: Color, frac: flt): Color = {
+    return color_mix_in(a, b, frac, MIX_OKLAB, channel::HUE_SHORTER);
+};
+
+fun[exp] gradient_new(stops: vec[GradientStop], mix_space: u8, hue_mode: u8): Gradient = {
+    var[mut] sorted: vec[GradientStop] = [mov]stops;
+    var n: int = .len(sorted);
+    var[mut] i: int = 1;
+    while (i < n) {
+        var key: GradientStop = sorted[i];
+        var[mut] j: int = i - 1;
+        while (j >= 0 and sorted[j].pos > key.pos) {
+            sorted[j + 1] = sorted[j];
+            j = j - 1;
+        };
+        sorted[j + 1] = key;
+        i = i + 1;
+    };
+    return { stops = [mov]sorted, space = mix_space, hue_mode = hue_mode };
+};
+
+fun[exp] gradient_linear(a: Color, b: Color, mix_space: u8): Gradient = {
+    var stops: vec[GradientStop] = {
+        { pos = 0.0, color = a },
+        { pos = 1.0, color = b },
+    };
+    return { stops = [mov]stops, space = mix_space, hue_mode = channel::HUE_SHORTER };
+};
+
+fun[exp] gradient_sample(g[bor]: Gradient, pos: flt): Color = {
+    var n: int = .len(g.stops);
+    if (n == 0) { return color_default(); };
+    if (n == 1 or pos <= g.stops[0].pos) { return g.stops[0].color; };
+    if (pos >= g.stops[n - 1].pos) { return g.stops[n - 1].color; };
+    var[mut] i: int = 0;
+    while (i + 1 < n) {
+        var s0: GradientStop = g.stops[i];
+        var s1: GradientStop = g.stops[i + 1];
+        if (pos >= s0.pos and pos <= s1.pos) {
+            var frac: flt = math::inv_lerp(s0.pos, s1.pos, pos);
+            return color_mix_in(s0.color, s1.color, frac, g.space, g.hue_mode);
+        };
+        i = i + 1;
+    };
+    return g.stops[n - 1].color;
+};
+
+fun[exp] gradient_sample_n(g[bor]: Gradient, count: int): vec[Color] = {
+    var[mut] out: vec[Color] = {};
+    if (count <= 0) { return out; };
+    if (count == 1) {
+        out.push(gradient_sample(g, 0.5));
+        return out;
+    };
+    var[mut] i: int = 0;
+    var denom: flt = .int_to_flt(count - 1);
+    while (i < count) {
+        out.push(gradient_sample(g, .int_to_flt(i) / denom));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun mix_space_css_name(mix_space: u8): str = {
+    if (mix_space == MIX_SRGB) { return "srgb"; };
+    if (mix_space == MIX_LINEAR_RGB) { return "srgb-linear"; };
+    if (mix_space == MIX_HSL) { return "hsl"; };
+    if (mix_space == MIX_LAB) { return "lab"; };
+    if (mix_space == MIX_LCHAB) { return "lch"; };
+    if (mix_space == MIX_OKLCH) { return "oklch"; };
+    return "oklab";
+};
+
+fun[exp] css_linear_gradient(g[bor]: Gradient, angle_deg: flt): str = {
+    var[mut] hue_kw: str = "";
+    if (g.space == MIX_HSL or g.space == MIX_LCHAB or g.space == MIX_OKLCH) {
+        if (g.hue_mode == channel::HUE_LONGER) { hue_kw = " longer hue"; }
+        else if (g.hue_mode == channel::HUE_INCREASING) { hue_kw = " increasing hue"; }
+        else if (g.hue_mode == channel::HUE_DECREASING) { hue_kw = " decreasing hue"; };
+    };
+    var[mut] out: str = "linear-gradient("
+    + std::fmt::float_to_str(angle_deg, 1) + "deg in "
+    + mix_space_css_name(g.space) + hue_kw;
+    var n: int = .len(g.stops);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var st: GradientStop = g.stops[i];
+        var col_s: str = format_hex(st.color);
+        if (math::from_u8(st.color.a) < 255) { col_s = format_hex_alpha(st.color); };
+        out = out + ", " + col_s + " " + std::fmt::float_to_str(st.pos * 100.0, 1) + "%";
+        i = i + 1;
+    };
+    return out + ")";
+};

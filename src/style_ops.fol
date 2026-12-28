@@ -1,0 +1,531 @@
+// Zero-alloc Style and StylePatch operations, diffing, and fluent colored + OSC 44xxx receiver methods.
+
+fun[exp] style_default(): Style = {
+    return {
+        fg = color_default(),
+        bg = color_default(),
+        ul = color_default(),
+        ul_style = UL_OFF,
+        ns_slot = NS_NONE,
+        fg_opacity = OPACITY_UNSET,
+        bg_opacity = OPACITY_UNSET,
+        attrs = ATTR_NONE,
+    };
+};
+
+fun[exp] style_new(): Style = {
+    return style_default();
+};
+
+fun[exp] style_eq(a[bor]: Style, b[bor]: Style): bol = {
+    if (a.attrs != b.attrs or a.ul_style != b.ul_style) { return false; };
+    if (a.ns_slot != b.ns_slot or a.fg_opacity != b.fg_opacity or a.bg_opacity != b.bg_opacity) { return false; };
+    if (not color_eq([bor]a.fg, [bor]b.fg)) { return false; };
+    if (not color_eq([bor]a.bg, [bor]b.bg)) { return false; };
+    return color_eq([bor]a.ul, [bor]b.ul);
+};
+
+fun[exp] style_is_plain(s[bor]: Style): bol = {
+    var d: Style = style_default();
+    return style_eq(s, [bor]d);
+};
+
+fun[exp] style_has(s[bor]: Style, flag: u16): bol = {
+    return .bit_and(math::from_u16(s.attrs), math::from_u16(flag)) != 0;
+};
+
+fun[exp] style_with_attr(s[bor]: Style, flag: u16, enabled: bol): Style = {
+    var[mut] out: Style = s;
+    var a: int = math::from_u16(out.attrs);
+    var f: int = math::from_u16(flag);
+    if (enabled) {
+        out.attrs = math::to_u16(.bit_or(a, f));
+    } else {
+        out.attrs = math::to_u16(.bit_and(a, .bit_not(f)));
+    };
+    return out;
+};
+
+fun[exp] style_fg(c: Color): Style = {
+    var[mut] out: Style = style_default();
+    out.fg = c;
+    return out;
+};
+
+fun[exp] style_bg(c: Color): Style = {
+    var[mut] out: Style = style_default();
+    out.bg = c;
+    return out;
+};
+
+fun[exp] style_fg_bg(fg: Color, bg: Color): Style = {
+    var[mut] out: Style = style_default();
+    out.fg = fg;
+    out.bg = bg;
+    return out;
+};
+
+fun[exp] style_overlay(base[bor]: Style, over[bor]: Style): Style = {
+    var[mut] out: Style = base;
+    if (not color_is_default([bor]over.fg) or color_has_tone([bor]over.fg)) { out.fg = over.fg; };
+    if (not color_is_default([bor]over.bg) or color_has_tone([bor]over.bg)) { out.bg = over.bg; };
+    if (not color_is_default([bor]over.ul) or color_has_tone([bor]over.ul)) { out.ul = over.ul; };
+    if (over.ul_style != UL_OFF) { out.ul_style = over.ul_style; };
+    if (over.ns_slot != NS_NONE) { out.ns_slot = over.ns_slot; };
+    if (over.fg_opacity != OPACITY_UNSET) { out.fg_opacity = over.fg_opacity; };
+    if (over.bg_opacity != OPACITY_UNSET) { out.bg_opacity = over.bg_opacity; };
+    out.attrs = math::to_u16(.bit_or(math::from_u16(out.attrs), math::from_u16(over.attrs)));
+    return out;
+};
+
+fun[exp] style_patch(base[bor]: Style, over[bor]: Style): Style = {
+    return style_overlay(base, over);
+};
+
+fun[exp] style_merge(base[bor]: Style, over[bor]: Style): Style = {
+    return style_overlay(base, over);
+};
+
+fun[exp] style_with(s[bor]: Style, flag: u16, enabled: bol): Style = {
+    return style_with_attr(s, flag, enabled);
+};
+
+fun[exp] style_unpatch_attrs(base[bor]: Style, rem_attrs: u16): Style = {
+    var[mut] out: Style = base;
+    out.attrs = math::to_u16(.bit_and(math::from_u16(out.attrs), .bit_not(math::from_u16(rem_attrs))));
+    return out;
+};
+
+// --- Zero-alloc tri-state StylePatch ---
+
+fun[exp] style_patch_empty(): StylePatch = {
+    return {
+        mask = 0,
+        fg = color_default(),
+        bg = color_default(),
+        ul = color_default(),
+        ul_style = UL_OFF,
+        ns_slot = NS_NONE,
+        fg_opacity = OPACITY_UNSET,
+        bg_opacity = OPACITY_UNSET,
+        add_attrs = 0,
+        rem_attrs = 0,
+    };
+};
+
+fun[exp] patch_has(p[bor]: StylePatch, bit: u16): bol = {
+    return .bit_and(math::from_u16(p.mask), math::from_u16(bit)) != 0;
+};
+
+fun patch_set_bit(m: u16, bit: u16): u16 = {
+    return math::to_u16(.bit_or(math::from_u16(m), math::from_u16(bit)));
+};
+
+fun[exp] style_patch_fg(p[bor]: StylePatch, c: Color): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_FG);
+    out.fg = c;
+    return out;
+};
+
+fun[exp] style_patch_bg(p[bor]: StylePatch, c: Color): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_BG);
+    out.bg = c;
+    return out;
+};
+
+fun[exp] style_patch_ul(p[bor]: StylePatch, ul_style: u8, ul_color: Color): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(patch_set_bit(out.mask, PATCH_UL), PATCH_UL_STYLE);
+    out.ul_style = ul_style;
+    out.ul = ul_color;
+    return out;
+};
+
+fun[exp] style_patch_ul_style(p[bor]: StylePatch, ul_style: u8): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_UL_STYLE);
+    out.ul_style = ul_style;
+    return out;
+};
+
+fun[exp] style_patch_ul_color(p[bor]: StylePatch, ul_color: Color): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_UL);
+    out.ul = ul_color;
+    return out;
+};
+
+fun[exp] style_patch_ns(p[bor]: StylePatch, slot: int): StylePatch = {
+    var[mut] out: StylePatch = p;
+    if (ns_slot_valid(slot)) {
+        out.mask = patch_set_bit(out.mask, PATCH_NS);
+        out.ns_slot = math::to_u8(slot);
+    };
+    return out;
+};
+
+fun[exp] style_patch_fg_opacity(p[bor]: StylePatch, pct: int): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_FG_OPACITY);
+    out.fg_opacity = math::to_u8(math::clamp_int(pct, 0, 100));
+    return out;
+};
+
+fun[exp] style_patch_bg_opacity(p[bor]: StylePatch, pct: int): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_BG_OPACITY);
+    out.bg_opacity = math::to_u8(math::clamp_int(pct, 0, 100));
+    return out;
+};
+
+fun[exp] style_patch_reset_fg(p[bor]: StylePatch): StylePatch = {
+    return style_patch_fg(p, color_default());
+};
+
+fun[exp] style_patch_reset_bg(p[bor]: StylePatch): StylePatch = {
+    return style_patch_bg(p, color_default());
+};
+
+fun[exp] style_patch_reset_ul(p[bor]: StylePatch): StylePatch = {
+    return style_patch_ul(p, UL_OFF, color_default());
+};
+
+fun[exp] style_patch_reset_ns(p[bor]: StylePatch): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(out.mask, PATCH_NS);
+    out.ns_slot = NS_NONE;
+    return out;
+};
+
+fun[exp] style_patch_reset_opacity(p[bor]: StylePatch): StylePatch = {
+    var[mut] out: StylePatch = p;
+    out.mask = patch_set_bit(patch_set_bit(out.mask, PATCH_FG_OPACITY), PATCH_BG_OPACITY);
+    out.fg_opacity = OPACITY_UNSET;
+    out.bg_opacity = OPACITY_UNSET;
+    return out;
+};
+
+fun[exp] style_patch_add_attr(p[bor]: StylePatch, flag: u16): StylePatch = {
+    var[mut] out: StylePatch = p;
+    var f: int = math::from_u16(flag);
+    out.add_attrs = math::to_u16(.bit_or(math::from_u16(out.add_attrs), f));
+    out.rem_attrs = math::to_u16(.bit_and(math::from_u16(out.rem_attrs), .bit_not(f)));
+    return out;
+};
+
+fun[exp] style_patch_rem_attr(p[bor]: StylePatch, flag: u16): StylePatch = {
+    var[mut] out: StylePatch = p;
+    var f: int = math::from_u16(flag);
+    out.rem_attrs = math::to_u16(.bit_or(math::from_u16(out.rem_attrs), f));
+    out.add_attrs = math::to_u16(.bit_and(math::from_u16(out.add_attrs), .bit_not(f)));
+    return out;
+};
+
+fun[exp] style_diff(from_st[bor]: Style, to_st[bor]: Style): StylePatch = {
+    var[mut] p: StylePatch = style_patch_empty();
+    if (not color_eq([bor]from_st.fg, [bor]to_st.fg)) {
+        p.mask = patch_set_bit(p.mask, PATCH_FG);
+        p.fg = to_st.fg;
+    };
+    if (not color_eq([bor]from_st.bg, [bor]to_st.bg)) {
+        p.mask = patch_set_bit(p.mask, PATCH_BG);
+        p.bg = to_st.bg;
+    };
+    if (not color_eq([bor]from_st.ul, [bor]to_st.ul)) {
+        p.mask = patch_set_bit(p.mask, PATCH_UL);
+        p.ul = to_st.ul;
+    };
+    if (from_st.ul_style != to_st.ul_style) {
+        p.mask = patch_set_bit(p.mask, PATCH_UL_STYLE);
+        p.ul_style = to_st.ul_style;
+    };
+    if (from_st.ns_slot != to_st.ns_slot) {
+        p.mask = patch_set_bit(p.mask, PATCH_NS);
+        p.ns_slot = to_st.ns_slot;
+    };
+    if (from_st.fg_opacity != to_st.fg_opacity) {
+        p.mask = patch_set_bit(p.mask, PATCH_FG_OPACITY);
+        p.fg_opacity = to_st.fg_opacity;
+    };
+    if (from_st.bg_opacity != to_st.bg_opacity) {
+        p.mask = patch_set_bit(p.mask, PATCH_BG_OPACITY);
+        p.bg_opacity = to_st.bg_opacity;
+    };
+    var fa: int = math::from_u16(from_st.attrs);
+    var ta: int = math::from_u16(to_st.attrs);
+    p.add_attrs = math::to_u16(.bit_and(ta, .bit_not(fa)));
+    p.rem_attrs = math::to_u16(.bit_and(fa, .bit_not(ta)));
+    return p;
+};
+
+fun[exp] style_apply_patch(base[bor]: Style, p[bor]: StylePatch): Style = {
+    var[mut] out: Style = base;
+    if (patch_has(p, PATCH_FG)) { out.fg = p.fg; };
+    if (patch_has(p, PATCH_BG)) { out.bg = p.bg; };
+    if (patch_has(p, PATCH_UL)) { out.ul = p.ul; };
+    if (patch_has(p, PATCH_UL_STYLE)) { out.ul_style = p.ul_style; };
+    if (patch_has(p, PATCH_NS)) { out.ns_slot = p.ns_slot; };
+    if (patch_has(p, PATCH_FG_OPACITY)) { out.fg_opacity = p.fg_opacity; };
+    if (patch_has(p, PATCH_BG_OPACITY)) { out.bg_opacity = p.bg_opacity; };
+    var a: int = math::from_u16(out.attrs);
+    var cleared: int = .bit_and(a, .bit_not(math::from_u16(p.rem_attrs)));
+    out.attrs = math::to_u16(.bit_or(cleared, math::from_u16(p.add_attrs)));
+    return out;
+};
+
+fun[exp] style_patch_merge(base[bor]: StylePatch, over[bor]: StylePatch): StylePatch = {
+    var[mut] out: StylePatch = base;
+    if (patch_has(over, PATCH_FG)) { out.mask = patch_set_bit(out.mask, PATCH_FG); out.fg = over.fg; };
+    if (patch_has(over, PATCH_BG)) { out.mask = patch_set_bit(out.mask, PATCH_BG); out.bg = over.bg; };
+    if (patch_has(over, PATCH_UL)) { out.mask = patch_set_bit(out.mask, PATCH_UL); out.ul = over.ul; };
+    if (patch_has(over, PATCH_UL_STYLE)) { out.mask = patch_set_bit(out.mask, PATCH_UL_STYLE); out.ul_style = over.ul_style; };
+    if (patch_has(over, PATCH_NS)) { out.mask = patch_set_bit(out.mask, PATCH_NS); out.ns_slot = over.ns_slot; };
+    if (patch_has(over, PATCH_FG_OPACITY)) { out.mask = patch_set_bit(out.mask, PATCH_FG_OPACITY); out.fg_opacity = over.fg_opacity; };
+    if (patch_has(over, PATCH_BG_OPACITY)) { out.mask = patch_set_bit(out.mask, PATCH_BG_OPACITY); out.bg_opacity = over.bg_opacity; };
+    var oa: int = math::from_u16(over.add_attrs);
+    var or_m: int = math::from_u16(over.rem_attrs);
+    var ba: int = .bit_and(math::from_u16(out.add_attrs), .bit_not(or_m));
+    var br: int = .bit_and(math::from_u16(out.rem_attrs), .bit_not(oa));
+    out.add_attrs = math::to_u16(.bit_or(ba, oa));
+    out.rem_attrs = math::to_u16(.bit_or(br, or_m));
+    return out;
+};
+
+// Parse ANSI color name (including bright_* aliases) or any parse_color specification.
+fun[exp] parse_colored_spec(spec: str): Color / str = {
+    var low: str = std::strn::to_lower(std::strn::trim(spec));
+    if (low == "black") { return color_index(0); };
+    if (low == "red") { return color_index(1); };
+    if (low == "green") { return color_index(2); };
+    if (low == "yellow") { return color_index(3); };
+    if (low == "blue") { return color_index(4); };
+    if (low == "magenta" or low == "purple") { return color_index(5); };
+    if (low == "cyan") { return color_index(6); };
+    if (low == "white") { return color_index(7); };
+    if (low == "bright_black" or low == "bright black") { return color_index(8); };
+    if (low == "bright_red" or low == "bright red") { return color_index(9); };
+    if (low == "bright_green" or low == "bright green") { return color_index(10); };
+    if (low == "bright_yellow" or low == "bright yellow") { return color_index(11); };
+    if (low == "bright_blue" or low == "bright blue") { return color_index(12); };
+    if (low == "bright_magenta" or low == "bright magenta" or low == "bright_purple" or low == "bright purple") { return color_index(13); };
+    if (low == "bright_cyan" or low == "bright cyan") { return color_index(14); };
+    if (low == "bright_white" or low == "bright white") { return color_index(15); };
+    var c: Color = parse_color(spec) || report;
+    return c;
+};
+
+// Fluent receiver methods directly on zero-alloc Style.
+fun[exp] (Style)with_fg(c: Color): Style = { var[mut] s: Style = self; s.fg = c; return s; };
+fun[exp] (Style)with_bg(c: Color): Style = { var[mut] s: Style = self; s.bg = c; return s; };
+fun[exp] (Style)with_ul(c: Color): Style = { var[mut] s: Style = self; s.ul = c; return s; };
+fun[exp] (Style)color(c: Color): Style = { return self.with_fg(c); };
+fun[exp] (Style)on_color(c: Color): Style = { return self.with_bg(c); };
+fun[exp] (Style)underline_color(c: Color): Style = { return self.with_ul(c); };
+
+fun[exp] (Style)color_str(spec: str): Style = {
+    var c: Color = parse_colored_spec(spec) || on(_e) { return self; };
+    return self.with_fg(c);
+};
+
+fun[exp] (Style)on_color_str(spec: str): Style = {
+    var c: Color = parse_colored_spec(spec) || on(_e) { return self; };
+    return self.with_bg(c);
+};
+
+fun[exp] (Style)hex(spec: str): Style = {
+    var c: Color = parse_color(spec) || on(_e) { return self; };
+    return self.with_fg(c);
+};
+
+fun[exp] (Style)on_hex(spec: str): Style = {
+    var c: Color = parse_color(spec) || on(_e) { return self; };
+    return self.with_bg(c);
+};
+
+fun[exp] (Style)black(): Style = { return self.with_fg(color_index(0)); };
+fun[exp] (Style)red(): Style = { return self.with_fg(color_index(1)); };
+fun[exp] (Style)green(): Style = { return self.with_fg(color_index(2)); };
+fun[exp] (Style)yellow(): Style = { return self.with_fg(color_index(3)); };
+fun[exp] (Style)blue(): Style = { return self.with_fg(color_index(4)); };
+fun[exp] (Style)magenta(): Style = { return self.with_fg(color_index(5)); };
+fun[exp] (Style)purple(): Style = { return self.with_fg(color_index(5)); };
+fun[exp] (Style)cyan(): Style = { return self.with_fg(color_index(6)); };
+fun[exp] (Style)white(): Style = { return self.with_fg(color_index(7)); };
+fun[exp] (Style)bright_black(): Style = { return self.with_fg(color_index(8)); };
+fun[exp] (Style)bright_red(): Style = { return self.with_fg(color_index(9)); };
+fun[exp] (Style)bright_green(): Style = { return self.with_fg(color_index(10)); };
+fun[exp] (Style)bright_yellow(): Style = { return self.with_fg(color_index(11)); };
+fun[exp] (Style)bright_blue(): Style = { return self.with_fg(color_index(12)); };
+fun[exp] (Style)bright_magenta(): Style = { return self.with_fg(color_index(13)); };
+fun[exp] (Style)bright_purple(): Style = { return self.with_fg(color_index(13)); };
+fun[exp] (Style)bright_cyan(): Style = { return self.with_fg(color_index(14)); };
+fun[exp] (Style)bright_white(): Style = { return self.with_fg(color_index(15)); };
+
+fun[exp] (Style)on_black(): Style = { return self.with_bg(color_index(0)); };
+fun[exp] (Style)on_red(): Style = { return self.with_bg(color_index(1)); };
+fun[exp] (Style)on_green(): Style = { return self.with_bg(color_index(2)); };
+fun[exp] (Style)on_yellow(): Style = { return self.with_bg(color_index(3)); };
+fun[exp] (Style)on_blue(): Style = { return self.with_bg(color_index(4)); };
+fun[exp] (Style)on_magenta(): Style = { return self.with_bg(color_index(5)); };
+fun[exp] (Style)on_purple(): Style = { return self.with_bg(color_index(5)); };
+fun[exp] (Style)on_cyan(): Style = { return self.with_bg(color_index(6)); };
+fun[exp] (Style)on_white(): Style = { return self.with_bg(color_index(7)); };
+fun[exp] (Style)on_bright_black(): Style = { return self.with_bg(color_index(8)); };
+fun[exp] (Style)on_bright_red(): Style = { return self.with_bg(color_index(9)); };
+fun[exp] (Style)on_bright_green(): Style = { return self.with_bg(color_index(10)); };
+fun[exp] (Style)on_bright_yellow(): Style = { return self.with_bg(color_index(11)); };
+fun[exp] (Style)on_bright_blue(): Style = { return self.with_bg(color_index(12)); };
+fun[exp] (Style)on_bright_magenta(): Style = { return self.with_bg(color_index(13)); };
+fun[exp] (Style)on_bright_purple(): Style = { return self.with_bg(color_index(13)); };
+fun[exp] (Style)on_bright_cyan(): Style = { return self.with_bg(color_index(14)); };
+fun[exp] (Style)on_bright_white(): Style = { return self.with_bg(color_index(15)); };
+
+fun[exp] (Style)ansi256(idx: int): Style = { return self.with_fg(color_index(idx)); };
+fun[exp] (Style)on_ansi256(idx: int): Style = { return self.with_bg(color_index(idx)); };
+fun[exp] (Style)truecolor(r: int, g: int, b: int): Style = { return self.with_fg(color_rgb(r, g, b)); };
+fun[exp] (Style)on_truecolor(r: int, g: int, b: int): Style = { return self.with_bg(color_rgb(r, g, b)); };
+fun[exp] (Style)custom_color(cc: Rgb8): Style = { return self.with_fg(color_from_rgb8(cc)); };
+fun[exp] (Style)on_custom_color(cc: Rgb8): Style = { return self.with_bg(color_from_rgb8(cc)); };
+
+fun[exp] (Style)bold(): Style = { return style_with_attr([bor]self, ATTR_BOLD, true); };
+fun[exp] (Style)dimmed(): Style = { return style_with_attr([bor]self, ATTR_DIM, true); };
+fun[exp] (Style)italic(): Style = { return style_with_attr([bor]self, ATTR_ITALIC, true); };
+fun[exp] (Style)blink(): Style = { return style_with_attr([bor]self, ATTR_BLINK, true); };
+fun[exp] (Style)rapid_blink(): Style = { return style_with_attr([bor]self, ATTR_RAPID_BLINK, true); };
+fun[exp] (Style)reversed(): Style = { return style_with_attr([bor]self, ATTR_REVERSE, true); };
+fun[exp] (Style)hidden(): Style = { return style_with_attr([bor]self, ATTR_HIDDEN, true); };
+fun[exp] (Style)strikethrough(): Style = { return style_with_attr([bor]self, ATTR_STRIKETHROUGH, true); };
+fun[exp] (Style)overline(): Style = { return style_with_attr([bor]self, ATTR_OVERLINE, true); };
+
+fun[exp] (Style)underline(): Style = { var[mut] s: Style = self; s.ul_style = UL_SINGLE; return s; };
+fun[exp] (Style)underline_double(): Style = { var[mut] s: Style = self; s.ul_style = UL_DOUBLE; return s; };
+fun[exp] (Style)underline_curly(): Style = { var[mut] s: Style = self; s.ul_style = UL_CURLY; return s; };
+fun[exp] (Style)underline_dotted(): Style = { var[mut] s: Style = self; s.ul_style = UL_DOTTED; return s; };
+fun[exp] (Style)underline_dashed(): Style = { var[mut] s: Style = self; s.ul_style = UL_DASHED; return s; };
+fun[exp] (Style)underline_rgb(r: int, g: int, b: int): Style = { return self.with_ul(color_rgb(r, g, b)); };
+fun[exp] (Style)underline_ansi256(idx: int): Style = { return self.with_ul(color_index(idx)); };
+
+fun[exp] (Style)normal(): Style = {
+    var[mut] s: Style = self;
+    s.attrs = ATTR_NONE;
+    s.ul_style = UL_OFF;
+    return s;
+};
+fun[exp] (Style)clear_style(): Style = { return self.normal(); };
+fun[exp] (Style)clear(): Style = { return style_default(); };
+fun[exp] (Style)clear_fg(): Style = { return self.with_fg(color_default()); };
+fun[exp] (Style)clear_fgcolor(): Style = { return self.clear_fg(); };
+fun[exp] (Style)clear_bg(): Style = { return self.with_bg(color_default()); };
+fun[exp] (Style)clear_bgcolor(): Style = { return self.clear_bg(); };
+fun[exp] (Style)clear_ul(): Style = { var[mut] s: Style = self; s.ul = color_default(); s.ul_style = UL_OFF; return s; };
+fun[exp] (Style)clear_tone(): Style = {
+    var[mut] s: Style = self;
+    s.fg = s.fg.clear_tone();
+    s.bg = s.bg.clear_tone();
+    s.ul = s.ul.clear_tone();
+    return s;
+};
+fun[exp] (Style)clear_ns(): Style = { var[mut] s: Style = self; s.ns_slot = NS_NONE; return s; };
+fun[exp] (Style)clear_opacity(): Style = {
+    var[mut] s: Style = self;
+    s.fg_opacity = OPACITY_UNSET;
+    s.bg_opacity = OPACITY_UNSET;
+    return s;
+};
+fun[exp] (Style[bor])is_plain(): bol = { return style_is_plain(self); };
+
+// OSC 44100 / 44101 / 44105 chainable modifiers on zero-alloc Style.
+fun[exp] (Style)ns(slot: int): Style = {
+    var[mut] s: Style = self;
+    if (ns_slot_valid(slot)) { s.ns_slot = math::to_u8(slot); };
+    return s;
+};
+
+fun[exp] (Style)tone_mode(mode: u8): Style = {
+    var[mut] s: Style = self;
+    var[mut] fg: Color = s.fg;
+    fg.tone_mode = mode;
+    s.fg = fg;
+    var[mut] bg: Color = s.bg;
+    bg.tone_mode = mode;
+    s.bg = bg;
+    var[mut] ul: Color = s.ul;
+    ul.tone_mode = mode;
+    s.ul = ul;
+    return s;
+};
+
+fun[exp] (Style)tone(t: int): Style = {
+    var[mut] s: Style = self;
+    s.fg = s.fg.with_tone(t);
+    return s;
+};
+
+fun[exp] (Style)on_tone(t: int): Style = {
+    var[mut] s: Style = self;
+    s.bg = s.bg.with_tone(t);
+    return s;
+};
+
+fun[exp] (Style)ul_tone(t: int): Style = {
+    var[mut] s: Style = self;
+    s.ul = s.ul.with_tone(t);
+    return s;
+};
+
+fun[exp] (Style)tone_oklab(t: int): Style = {
+    var[mut] s: Style = self;
+    s.fg = s.fg.with_tone_mode(t, TONE_MODE_OKLAB);
+    return s;
+};
+
+fun[exp] (Style)tone_oklch(t: int): Style = {
+    var[mut] s: Style = self;
+    s.fg = s.fg.with_tone_mode(t, TONE_MODE_OKLCH);
+    return s;
+};
+
+fun[exp] (Style)tone_srgb(t: int): Style = {
+    var[mut] s: Style = self;
+    s.fg = s.fg.with_tone_mode(t, TONE_MODE_SRGB);
+    return s;
+};
+
+fun[exp] (Style)on_tone_oklab(t: int): Style = {
+    var[mut] s: Style = self;
+    s.bg = s.bg.with_tone_mode(t, TONE_MODE_OKLAB);
+    return s;
+};
+
+fun[exp] (Style)on_tone_oklch(t: int): Style = {
+    var[mut] s: Style = self;
+    s.bg = s.bg.with_tone_mode(t, TONE_MODE_OKLCH);
+    return s;
+};
+
+fun[exp] (Style)on_tone_srgb(t: int): Style = {
+    var[mut] s: Style = self;
+    s.bg = s.bg.with_tone_mode(t, TONE_MODE_SRGB);
+    return s;
+};
+
+fun[exp] (Style)fg_opacity(pct: int): Style = {
+    var[mut] s: Style = self;
+    s.fg_opacity = math::to_u8(math::clamp_int(pct, 0, 100));
+    return s;
+};
+
+fun[exp] (Style)bg_opacity(pct: int): Style = {
+    var[mut] s: Style = self;
+    s.bg_opacity = math::to_u8(math::clamp_int(pct, 0, 100));
+    return s;
+};
+
+fun[exp] (Style)opacity(fg_pct: int, bg_pct: int): Style = {
+    var[mut] s: Style = self;
+    if (fg_pct >= 0) { s.fg_opacity = math::to_u8(math::clamp_int(fg_pct, 0, 100)); };
+    if (bg_pct >= 0) { s.bg_opacity = math::to_u8(math::clamp_int(bg_pct, 0, 100)); };
+    return s;
+};

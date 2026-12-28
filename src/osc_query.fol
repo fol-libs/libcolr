@@ -1,0 +1,625 @@
+// Bidirectional OSC 44000 Capability Discovery and OSC 44001 Cell & Layer Introspection.
+
+con[exp] QRY_CMD_NONE: int = 0;
+con[exp] QRY_CMD_ASK: int = 1;
+con[exp] QRY_CMD_GET: int = 2;
+con[exp] QRY_CMD_RECT: int = 3;
+
+typ[exp] Osc44001Cmd: rec = {
+    kind: int,
+    has_x: bol,
+    x: int,
+    has_y: bol,
+    y: int,
+    w: int,
+    h: int,
+    layer: str,
+    fields: str,
+    id: str,
+};
+
+typ[exp] CellQueryReply: rec = {
+    ok: bol,
+    empty: bol,
+    oob: bol,
+    id: str,
+    x: int,
+    y: int,
+    layer: str,
+    fg: Color,
+    bg: Color,
+    fa: int,
+    ba: int,
+    flags: str,
+    fg_src: str,
+    bg_src: str,
+    layers: str,
+    borders: str,
+    ch: str,
+    cp: str,
+};
+
+typ[exp] RectQueryReply: rec = {
+    ok: bol,
+    err: str,
+    id: str,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    layer: str,
+    entries: vec[str],
+};
+
+typ[exp] CellEndReply: rec = {
+    ok: bol,
+    id: str,
+    x: int,
+    y: int,
+};
+
+typ[exp] CellSrc: rec = {
+    ok: bol,
+    kind: u8,
+    idx: int,
+    tone: int,
+    ns_slot: int,
+};
+
+typ[exp] RectCellEntry: rec = {
+    ok: bol,
+    empty: bol,
+    fg: Color,
+    bg: Color,
+    has_alpha: bol,
+    fa: int,
+    ba: int,
+};
+
+// OSC 44000 client emitter and server parser/formatter.
+fun[exp] osc44000_ask(): str = {
+    return osc_emit(OSC_CODE_CAPS, "ask");
+};
+
+fun[exp] parse_osc44000_is_ask(body: str): bol = {
+    var v: str = std::strn::to_lower(std::strn::trim(body));
+    return .len(v) == 0 or v == "ask" or v == "have" or v == "?";
+};
+
+fun sanitize_osc44000_spec(s: str): str = {
+    var n: int = .len(s);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b >= 33 and b <= 126 and b != 59) {
+            out.push(math::to_u8(b));
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun sanitize_osc44001_fields(v: str): str = {
+    if (.len(v) == 0) { return ""; };
+    var items: vec[str] = std::strn::split(v, ",");
+    var[mut] out: str = "";
+    var[mut] i: int = 0;
+    while (i < .len(items)) {
+        var tok: str = std::strn::to_lower(std::strn::trim(items[i]));
+        if (is_valid_osc44001_field_tok(tok)) {
+            if (.len(out) > 0) { out = out + ","; };
+            out = out + tok;
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] format_osc44000_have(spec: str, use_bel: bol): str = {
+    return osc_emit_term(OSC_CODE_CAPS, "have;" + sanitize_osc44000_spec(spec), use_bel);
+};
+
+// OSC 44001 client emitters.
+fun[exp] osc44001_ask(): str = {
+    return osc_emit(OSC_CODE_CELL_QUERY, "ask");
+};
+
+fun[exp] osc44001_get(x: int, y: int, layer: str, fields: str, id: str): str = {
+    var[mut] body: str = "get";
+    if (x >= 0) { body = body + ";x=" + std::fmt::int_to_str(x); };
+    if (y >= 0) { body = body + ";y=" + std::fmt::int_to_str(y); };
+    var clean_layer: str = std::strn::trim(layer);
+    if (.len(clean_layer) > 0 and is_valid_osc44001_layer(clean_layer)) {
+        body = body + ";layer=" + clean_layer;
+    };
+    var clean_fields: str = sanitize_osc44001_fields(fields);
+    if (.len(clean_fields) > 0) { body = body + ";fields=" + clean_fields; };
+    var clean_id: str = sanitize_osc44001_id(id);
+    if (.len(clean_id) > 0) { body = body + ";id=" + clean_id; };
+    return osc_emit(OSC_CODE_CELL_QUERY, body);
+};
+
+fun[exp] osc44001_rect(x: int, y: int, w: int, h: int, layer: str, fields: str, id: str): str / str = {
+    if (w <= 0 or h <= 0 or w > 512 or h > 512 or (w * h) > 512) {
+        report "OSC 44001 rect requires 1 <= w*h <= 512";
+    };
+    var clean_layer: str = std::strn::trim(layer);
+    if (.len(clean_layer) > 0 and not is_valid_osc44001_layer(clean_layer)) {
+        report "invalid OSC 44001 layer";
+    };
+    var[mut] body: str = "rect";
+    if (x >= 0) { body = body + ";x=" + std::fmt::int_to_str(x); };
+    if (y >= 0) { body = body + ";y=" + std::fmt::int_to_str(y); };
+    body = body + ";w=" + std::fmt::int_to_str(w) + ";h=" + std::fmt::int_to_str(h);
+    if (.len(clean_layer) > 0) { body = body + ";layer=" + clean_layer; };
+    var clean_fields: str = sanitize_osc44001_fields(fields);
+    if (.len(clean_fields) > 0) { body = body + ";fields=" + clean_fields; };
+    var clean_id: str = sanitize_osc44001_id(id);
+    if (.len(clean_id) > 0) { body = body + ";id=" + clean_id; };
+    return osc_emit(OSC_CODE_CELL_QUERY, body);
+};
+
+// Server-side OSC 44001 parser and capability reply formatter.
+fun empty_osc44001(): Osc44001Cmd = {
+    return {
+        kind = QRY_CMD_NONE,
+        has_x = false,
+        x = 0,
+        has_y = false,
+        y = 0,
+        w = 0,
+        h = 0,
+        layer = "0",
+        fields = "",
+        id = "",
+    };
+};
+
+fun[exp] osc44001_rect_too_large(cmd[bor]: Osc44001Cmd): bol = {
+    return cmd.kind == QRY_CMD_RECT and (cmd.w > 512 or cmd.h > 512 or (cmd.w * cmd.h) > 512);
+};
+
+fun is_valid_req_id_byte(b: int): bol = {
+    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+    or (b >= 48 and b <= 57) or b == 46 or b == 95 or b == 45;
+};
+
+fun sanitize_osc44001_id(s: str): str = {
+    var n: int = .min(.len(s), 64);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (is_valid_req_id_byte(b)) { out.push(math::to_u8(b)); };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun is_valid_osc44001_layer(v: str): bol = {
+    if (.len(v) == 0) { return false; };
+    var low: str = std::strn::to_lower(v);
+    if (low == "*" or low == "all" or low == "final") { return true; };
+    var num: int = parse_uint_strict(low);
+    if (num >= 0) { return num < 128; };
+    if (.len(v) > 32) { return false; };
+    var b0: int = std::strn::byte_at(v, 0);
+    if (b0 >= 48 and b0 <= 57) { return false; };
+    var[mut] i: int = 0;
+    while (i < .len(v)) {
+        var b: int = std::strn::byte_at(v, i);
+        if (not is_valid_req_id_byte(b) and b != 58) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+fun is_valid_osc44001_field_tok(tok: str): bol = {
+    return tok == "fg" or tok == "bg" or tok == "fa" or tok == "ba"
+    or tok == "flags" or tok == "src" or tok == "borders" or tok == "border"
+    or tok == "layers" or tok == "cp" or tok == "ch" or tok == "all" or tok == "*";
+};
+
+fun is_valid_osc44001_fields(v: str): bol = {
+    if (.len(v) == 0) { return false; };
+    var items: vec[str] = std::strn::split(v, ",");
+    var n: int = .len(items);
+    if (n == 0) { return false; };
+    var[mut] has_any: bol = false;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var tok: str = std::strn::to_lower(std::strn::trim(items[i]));
+        if (is_valid_osc44001_field_tok(tok)) { has_any = true; };
+        i = i + 1;
+    };
+    return has_any;
+};
+
+fun[exp] parse_osc44001(body: str): Osc44001Cmd = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    var n: int = .len(parts);
+    if (n == 0) { return empty_osc44001(); };
+    var verb: str = std::strn::to_lower(std::strn::trim(parts[0]));
+    if (verb == "ask") {
+        var[mut] out: Osc44001Cmd = empty_osc44001();
+        out.kind = QRY_CMD_ASK;
+        return out;
+    };
+    if (verb == "get" or verb == "rect") {
+        var[mut] out: Osc44001Cmd = empty_osc44001();
+        if (verb == "rect") {
+            out.kind = QRY_CMD_RECT;
+            out.w = 1;
+            out.h = 1;
+        } else {
+            out.kind = QRY_CMD_GET;
+        };
+        var[mut] i: int = 1;
+        while (i < n) {
+            var tok: str = std::strn::trim(parts[i]);
+            var eq: int = std::strn::find(tok, "=");
+            if (eq > 0) {
+                var k: str = std::strn::to_lower(std::strn::trim(std::strn::sub(tok, 0, eq)));
+                var v: str = std::strn::trim(std::strn::sub(tok, eq + 1, .len(tok) - eq - 1));
+                if (k == "x") {
+                    var xv: int = parse_uint_strict(v);
+                    if (xv < 0) { return empty_osc44001(); };
+                    out.has_x = true;
+                    out.x = xv;
+                } else if (k == "y") {
+                    var yv: int = parse_uint_strict(v);
+                    if (yv < 0) { return empty_osc44001(); };
+                    out.has_y = true;
+                    out.y = yv;
+                } else if (k == "w") {
+                    var wv: int = parse_uint_strict(v);
+                    if (wv <= 0) { return empty_osc44001(); };
+                    out.w = wv;
+                } else if (k == "h") {
+                    var hv: int = parse_uint_strict(v);
+                    if (hv <= 0) { return empty_osc44001(); };
+                    out.h = hv;
+                } else if (k == "layer" or k == "l") {
+                    if (not is_valid_osc44001_layer(v)) { return empty_osc44001(); };
+                    out.layer = v;
+                } else if (k == "fields" or k == "f") {
+                    if (not is_valid_osc44001_fields(v)) { return empty_osc44001(); };
+                    out.fields = v;
+                } else if (k == "id") {
+                    out.id = sanitize_osc44001_id(v);
+                };
+            };
+            i = i + 1;
+        };
+        return out;
+    };
+    return empty_osc44001();
+};
+
+fun[exp] format_osc44001_have(allow_text: bol, use_bel: bol): str = {
+    if (allow_text) {
+        return osc_emit_term(OSC_CODE_CELL_QUERY, "have;1;style,layers,borders,final,text", use_bel);
+    };
+    return osc_emit_term(OSC_CODE_CELL_QUERY, "have;1;style,layers,borders,final", use_bel);
+};
+
+// Client-side OSC 44001 reply parsers.
+fun[exp] osc44001_parse_cell(body: str): CellQueryReply = {
+    var[mut] out: CellQueryReply = {
+        ok = false,
+        empty = false,
+        oob = false,
+        id = "",
+        x = 0,
+        y = 0,
+        layer = "0",
+        fg = color_default(),
+        bg = color_default(),
+        fa = 100,
+        ba = 100,
+        flags = "none",
+        fg_src = "",
+        bg_src = "",
+        layers = "",
+        borders = "none",
+        ch = "",
+        cp = "",
+    };
+    if (not std::strn::starts_with(body, "cell;")) { return out; };
+    out.id = osc_kv_get(body, "id");
+    var xs: str = osc_kv_get(body, "x");
+    if (.len(xs) > 0) {
+        var xv: int = parse_uint_strict(xs);
+        if (xv < 0) { return out; };
+        out.x = xv;
+    };
+    var ys: str = osc_kv_get(body, "y");
+    if (.len(ys) > 0) {
+        var yv: int = parse_uint_strict(ys);
+        if (yv < 0) { return out; };
+        out.y = yv;
+    };
+    var lyr: str = osc_kv_get(body, "layer");
+    if (.len(lyr) > 0) { out.layer = lyr; };
+    if (osc_kv_get(body, "empty") == "1") { out.empty = true; };
+    if (osc_kv_get(body, "oob") == "1") { out.oob = true; };
+    var fgs: str = osc_kv_get(body, "fg");
+    if (.len(fgs) > 0) {
+        var fc: Color = parse_color(fgs) || on(_e) { return out; };
+        out.fg = fc;
+    };
+    var bgs: str = osc_kv_get(body, "bg");
+    if (.len(bgs) > 0) {
+        var bc: Color = parse_color(bgs) || on(_e) { return out; };
+        out.bg = bc;
+    };
+    var fas: str = osc_kv_get(body, "fa");
+    if (.len(fas) > 0) {
+        var fv: int = parse_uint_strict(fas);
+        if (fv < 0 or fv > 100) { return out; };
+        out.fa = fv;
+    };
+    var bas: str = osc_kv_get(body, "ba");
+    if (.len(bas) > 0) {
+        var bv: int = parse_uint_strict(bas);
+        if (bv < 0 or bv > 100) { return out; };
+        out.ba = bv;
+    };
+    var fl: str = osc_kv_get(body, "flags");
+    if (.len(fl) > 0) { out.flags = fl; };
+    out.fg_src = osc_kv_get(body, "fg_src");
+    out.bg_src = osc_kv_get(body, "bg_src");
+    out.layers = osc_kv_get(body, "layers");
+    var bd: str = osc_kv_get(body, "borders");
+    if (.len(bd) > 0) { out.borders = bd; };
+    out.ch = osc_kv_get(body, "ch");
+    out.cp = osc_kv_get(body, "cp");
+    out.ok = true;
+    return out;
+};
+
+fun[exp] osc44001_parse_end(body: str): CellEndReply = {
+    var[mut] out: CellEndReply = { ok = false, id = "", x = 0, y = 0 };
+    if (not std::strn::starts_with(body, "end;")) { return out; };
+    out.id = osc_kv_get(body, "id");
+    var xs: str = osc_kv_get(body, "x");
+    if (.len(xs) > 0) {
+        var xv: int = parse_uint_strict(xs);
+        if (xv < 0) { return out; };
+        out.x = xv;
+    };
+    var ys: str = osc_kv_get(body, "y");
+    if (.len(ys) > 0) {
+        var yv: int = parse_uint_strict(ys);
+        if (yv < 0) { return out; };
+        out.y = yv;
+    };
+    out.ok = true;
+    return out;
+};
+
+fun[exp] osc44001_parse_rect(body: str): RectQueryReply = {
+    var[mut] out: RectQueryReply = {
+        ok = false,
+        err = "",
+        id = "",
+        x = 0,
+        y = 0,
+        w = 0,
+        h = 0,
+        layer = "0",
+        entries = {},
+    };
+    if (not std::strn::starts_with(body, "rect;")) { return out; };
+    out.id = osc_kv_get(body, "id");
+    var e: str = osc_kv_get(body, "err");
+    if (.len(e) > 0) {
+        out.err = e;
+        return out;
+    };
+    var xs: str = osc_kv_get(body, "x");
+    if (.len(xs) > 0) {
+        var xv: int = parse_uint_strict(xs);
+        if (xv < 0) { return out; };
+        out.x = xv;
+    };
+    var ys: str = osc_kv_get(body, "y");
+    if (.len(ys) > 0) {
+        var yv: int = parse_uint_strict(ys);
+        if (yv < 0) { return out; };
+        out.y = yv;
+    };
+    var ws: str = osc_kv_get(body, "w");
+    var wv: int = parse_uint_strict(ws);
+    if (wv <= 0 or wv > 512) { return out; };
+    var hs: str = osc_kv_get(body, "h");
+    var hv: int = parse_uint_strict(hs);
+    if (hv <= 0 or hv > 512 or (wv * hv) > 512) { return out; };
+    out.w = wv;
+    out.h = hv;
+    var lyr: str = osc_kv_get(body, "layer");
+    if (.len(lyr) > 0) { out.layer = lyr; };
+    var data: str = osc_kv_get(body, "data");
+    if (.len(data) == 0) { return out; };
+    out.entries = std::strn::split(data, ",");
+    if (.len(out.entries) != (out.w * out.h)) { return out; };
+    out.ok = true;
+    return out;
+};
+
+// Parse fg_src/bg_src metadata token (def, rgb, idx:<n>, optional /<tone> and :ns<slot>).
+fun[exp] parse_cell_src(src_str: str): CellSrc = {
+    var[mut] out: CellSrc = { ok = false, kind = KIND_DEFAULT, idx = 0 - 1, tone = 0 - 1, ns_slot = 0 - 1 };
+    var[mut] s: str = std::strn::to_lower(std::strn::trim(src_str));
+    if (.len(s) == 0) { return out; };
+    var ns_pos: int = std::strn::find(s, ":ns");
+    if (ns_pos >= 0) {
+        var ns_s: str = std::strn::sub(s, ns_pos + 3, .len(s) - ns_pos - 3);
+        var slot: int = parse_uint_strict(ns_s);
+        if (not ns_slot_valid(slot)) { return out; };
+        out.ns_slot = slot;
+        s = std::strn::sub(s, 0, ns_pos);
+    };
+    var sl_pos: int = std::strn::find(s, "/");
+    if (sl_pos >= 0) {
+        var t_s: str = std::strn::sub(s, sl_pos + 1, .len(s) - sl_pos - 1);
+        var tv: int = parse_uint_strict(t_s);
+        if (tv < 0 or tv > 255) { return out; };
+        out.tone = tv;
+        s = std::strn::sub(s, 0, sl_pos);
+    };
+    if (s == "def") {
+        out.kind = KIND_DEFAULT;
+        out.ok = true;
+        return out;
+    };
+    if (s == "rgb") {
+        out.kind = KIND_RGB;
+        out.ok = true;
+        return out;
+    };
+    if (std::strn::starts_with(s, "idx:")) {
+        var idx_v: int = parse_uint_strict(std::strn::sub(s, 4, .len(s) - 4));
+        if (idx_v < 0 or idx_v > 255) { return out; };
+        out.kind = KIND_INDEX;
+        out.idx = idx_v;
+        out.ok = true;
+        return out;
+    };
+    return out;
+};
+
+// Decode one entry from a 44001;rect data=... payload ("-", "#rrggbb/#rrggbb", or "#rrggbb/#rrggbb/<fa>/<ba>").
+fun[exp] parse_rect_entry(entry: str): RectCellEntry = {
+    var[mut] out: RectCellEntry = {
+        ok = false,
+        empty = false,
+        fg = color_default(),
+        bg = color_default(),
+        has_alpha = false,
+        fa = 100,
+        ba = 100,
+    };
+    var s: str = std::strn::trim(entry);
+    if (s == "-") {
+        out.ok = true;
+        out.empty = true;
+        return out;
+    };
+    var parts: vec[str] = std::strn::split(s, "/");
+    var n: int = .len(parts);
+    if (n != 2 and n != 4) { return out; };
+    var fc: Color = parse_color(parts[0]) || on(_e) { return out; };
+    var bc: Color = parse_color(parts[1]) || on(_e) { return out; };
+    out.fg = fc;
+    out.bg = bc;
+    if (n == 4) {
+        var fv: int = parse_uint_strict(parts[2]);
+        var bv: int = parse_uint_strict(parts[3]);
+        if (fv < 0 or fv > 100 or bv < 0 or bv > 100) { return out; };
+        out.has_alpha = true;
+        out.fa = fv;
+        out.ba = bv;
+    };
+    out.ok = true;
+    return out;
+};
+
+pro[exp] osc44001_query_cell_id_ms(x: int, y: int, layer: str, fields: str, id: str, timeout_ms: int): CellQueryReply = {
+    if (not std::term::isatty(std::term::STDIN) or not std::term::isatty(std::term::STDOUT)) {
+        return osc44001_parse_cell("");
+    };
+    var expected_id: str = sanitize_osc44001_id(id);
+    var req: str = osc44001_get(x, y, layer, fields, expected_id);
+    var _raw_on: bol = std::term::raw_mode(true);
+    var _w: str = std::io::write(req);
+    var[mut] out: CellQueryReply = osc44001_parse_cell("");
+    var[mut] tries: int = 0;
+    while (tries < 16) {
+        var rep: OscReply = osc_read_reply_ms(timeout_ms);
+        if (not rep.ok) { break; };
+        if (rep.code == OSC_CODE_CELL_QUERY) {
+            var cell: CellQueryReply = osc44001_parse_cell(rep.body);
+            if (cell.ok and (.len(expected_id) == 0 or cell.id == expected_id)) {
+                out = cell;
+                break;
+            };
+        };
+        tries = tries + 1;
+    };
+    var _raw_off: bol = std::term::raw_mode(false);
+    return out;
+};
+
+pro[exp] osc44001_query_cell_ms(x: int, y: int, layer: str, fields: str, timeout_ms: int): CellQueryReply = {
+    return osc44001_query_cell_id_ms(x, y, layer, fields, "", timeout_ms);
+};
+
+// Stream all layer replies from layer=all until 44001;end or OOB arrives.
+pro[exp] osc44001_query_cell_all_layers_ms(
+    x: int,
+    y: int,
+    fields: str,
+    id: str,
+    timeout_ms: int,
+): vec[CellQueryReply] = {
+    var[mut] out: vec[CellQueryReply] = {};
+    if (not std::term::isatty(std::term::STDIN) or not std::term::isatty(std::term::STDOUT)) {
+        return out;
+    };
+    var expected_id: str = sanitize_osc44001_id(id);
+    var req: str = osc44001_get(x, y, "all", fields, expected_id);
+    var _raw_on: bol = std::term::raw_mode(true);
+    var _w: str = std::io::write(req);
+    var[mut] count: int = 0;
+    while (count < 136) {
+        var rep: OscReply = osc_read_reply_ms(timeout_ms);
+        if (not rep.ok) { break; };
+        if (rep.code == OSC_CODE_CELL_QUERY) {
+            if (std::strn::starts_with(rep.body, "end;")) {
+                var end_rep: CellEndReply = osc44001_parse_end(rep.body);
+                if (end_rep.ok and (.len(expected_id) == 0 or end_rep.id == expected_id)) { break; };
+            } else {
+                var cell: CellQueryReply = osc44001_parse_cell(rep.body);
+                if (cell.ok and (.len(expected_id) == 0 or cell.id == expected_id)) {
+                    var is_oob: bol = cell.oob;
+                    out.push(cell);
+                    if (is_oob) { break; };
+                };
+            };
+        };
+        count = count + 1;
+    };
+    var _raw_off: bol = std::term::raw_mode(false);
+    return out;
+};
+
+pro[exp] osc44001_query_rect_ms(x: int, y: int, w: int, h: int, layer: str, fields: str, id: str, timeout_ms: int): RectQueryReply = {
+    if (not std::term::isatty(std::term::STDIN) or not std::term::isatty(std::term::STDOUT)) {
+        return osc44001_parse_rect("");
+    };
+    var expected_id: str = sanitize_osc44001_id(id);
+    var req: str = osc44001_rect(x, y, w, h, layer, fields, expected_id) || "";
+    if (.len(req) == 0) { return osc44001_parse_rect(""); };
+    var _raw_on: bol = std::term::raw_mode(true);
+    var _wr: str = std::io::write(req);
+    var[mut] out: RectQueryReply = osc44001_parse_rect("");
+    var[mut] tries: int = 0;
+    while (tries < 16) {
+        var rep: OscReply = osc_read_reply_ms(timeout_ms);
+        if (not rep.ok) { break; };
+        if (rep.code == OSC_CODE_CELL_QUERY and std::strn::starts_with(rep.body, "rect;")) {
+            var rr: RectQueryReply = osc44001_parse_rect(rep.body);
+            if ((rr.ok or .len(rr.err) > 0) and (.len(expected_id) == 0 or rr.id == expected_id)) {
+                out = rr;
+                break;
+            };
+        };
+        tries = tries + 1;
+    };
+    var _raw_off: bol = std::term::raw_mode(false);
+    return out;
+};

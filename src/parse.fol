@@ -1,0 +1,905 @@
+// Universal color parser: hex, CSS Color 4, X11 rgb:, named colors, ANSI SGR, @opacity, and /tone tokens.
+
+fun[exp] hex_val_byte(b: int): int = {
+    if (b >= 48 and b <= 57) { return b - 48; };
+    if (b >= 97 and b <= 102) { return b - 87; };
+    if (b >= 65 and b <= 70) { return b - 55; };
+    return 0 - 1;
+};
+
+fun[exp] parse_uint_strict(s: str): int = {
+    var n: int = .len(s);
+    if (n == 0) { return 0 - 1; };
+    var[mut] acc: int = 0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b < 48 or b > 57) { return 0 - 1; };
+        if (acc > 99999999) { return 0 - 1; };
+        acc = (acc * 10) + (b - 48);
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun parse_hex_comp(bs[bor]: vec[u8], off: int, count: int): int = {
+    if (count < 1 or count > 4 or off + count > .len(bs)) { return 0 - 1; };
+    var[mut] acc: int = 0;
+    var[mut] i: int = 0;
+    while (i < count) {
+        var d: int = hex_val_byte(.widen(bs[off + i]));
+        if (d < 0) { return 0 - 1; };
+        acc = (acc * 16) + d;
+        i = i + 1;
+    };
+    if (count == 1) { return acc * 17; };
+    if (count == 2) { return acc; };
+    if (count == 3) { return .shr(acc, 4); };
+    return .shr(acc, 8);
+};
+
+fun parse_number_strict(raw: str): flt / str = {
+    var n: int = .len(raw);
+    if (n == 0) { report "empty number"; };
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(raw, i);
+        if (not ((b >= 48 and b <= 57) or b == 43 or b == 45 or b == 46 or b == 101 or b == 69)) {
+            report "invalid character in numeric token";
+        };
+        i = i + 1;
+    };
+    var v: flt = std::strn::parse_flt(raw) || report "invalid number";
+    if (v != v or (v - v) != 0.0) { report "non-finite number"; };
+    return v;
+};
+
+fun parse_pct_or_num_ex(raw: str, allow_none: bol): flt / str = {
+    if (.len(raw) == 0) { report "empty number"; };
+    if (raw == "none") {
+        if (allow_none) { return 0.0; };
+        report "none keyword not allowed in legacy comma syntax";
+    };
+    if (std::strn::ends_with(raw, "%")) {
+        var num: str = std::strn::sub(raw, 0, .len(raw) - 1);
+        return parse_number_strict(num) || report "invalid percentage";
+    };
+    return parse_number_strict(raw) || report "invalid number";
+};
+
+fun parse_angle_deg_ex(raw: str, allow_none: bol): flt / str = {
+    var low: str = std::strn::to_lower(raw);
+    if (.len(low) == 0) { report "empty angle"; };
+    if (low == "none") {
+        if (allow_none) { return 0.0; };
+        report "none keyword not allowed in legacy comma syntax";
+    };
+    var[mut] deg: flt = 0.0;
+    if (std::strn::ends_with(low, "turn")) {
+        var v: flt = parse_number_strict(std::strn::sub(low, 0, .len(low) - 4)) || report;
+        deg = math::turn_to_deg(v);
+    } else if (std::strn::ends_with(low, "grad")) {
+        var v: flt = parse_number_strict(std::strn::sub(low, 0, .len(low) - 4)) || report;
+        deg = math::grad_to_deg(v);
+    } else if (std::strn::ends_with(low, "deg")) {
+        deg = parse_number_strict(std::strn::sub(low, 0, .len(low) - 3)) || report;
+    } else if (std::strn::ends_with(low, "rad")) {
+        var v: flt = parse_number_strict(std::strn::sub(low, 0, .len(low) - 3)) || report;
+        deg = math::rad_to_deg(v);
+    } else {
+        deg = parse_number_strict(low) || report;
+    };
+    if (deg != deg or (deg - deg) != 0.0) { report "angle overflow"; };
+    return math::wrap_deg(deg);
+};
+
+fun parse_alpha_tok_ex(raw: str, allow_none: bol): flt / str = {
+    var v: flt = parse_pct_or_num_ex(raw, allow_none) || report;
+    if (std::strn::ends_with(raw, "%")) { return math::clamp01(v / 100.0); };
+    return math::clamp01(v);
+};
+
+fun split_ws_tokens(raw: str): vec[str] = {
+    var n: int = .len(raw);
+    var[mut] out: vec[str] = {};
+    var[mut] i: int = 0;
+    while (i < n) {
+        while (i < n) {
+            var b: int = std::strn::byte_at(raw, i);
+            if (b == 32 or b == 9 or b == 10 or b == 12 or b == 13) { i = i + 1; } else { break; };
+        };
+        var st: int = i;
+        while (i < n) {
+            var b: int = std::strn::byte_at(raw, i);
+            if (b != 32 and b != 9 and b != 10 and b != 12 and b != 13) { i = i + 1; } else { break; };
+        };
+        if (i > st) {
+            out.push(std::strn::sub(raw, st, i - st));
+        };
+    };
+    return out;
+};
+
+typ CssArgs: rec = {
+    channels: vec[str];
+    has_alpha: bol;
+    alpha: str;
+    uses_comma: bol;
+};
+
+// Split CSS functional arguments, validating comma vs space-and-slash syntax.
+fun split_css_args(raw: str): CssArgs / str = {
+    var s: str = std::strn::trim(raw);
+    if (.len(s) == 0) { report "empty argument list"; };
+    var has_comma: bol = std::strn::find(s, ",") >= 0;
+    var slash_i: int = std::strn::find(s, "/");
+    if (has_comma and slash_i >= 0) {
+        report "cannot mix commas and slash in CSS color";
+    };
+    if (has_comma) {
+        var parts: vec[str] = std::strn::split(s, ",");
+        var[mut] out: vec[str] = {};
+        var[mut] i: int = 0;
+        while (i < .len(parts)) {
+            var p: str = std::strn::trim(parts[i]);
+            if (.len(p) == 0) { report "empty comma-separated argument"; };
+            out.push(p);
+            i = i + 1;
+        };
+        return { channels = out, has_alpha = false, alpha = "", uses_comma = true };
+    };
+    if (slash_i >= 0) {
+        var left: str = std::strn::sub(s, 0, slash_i);
+        var right: str = std::strn::sub(s, slash_i + 1, .len(s) - slash_i - 1);
+        if (std::strn::find(right, "/") >= 0) { report "multiple slashes in color function"; };
+        var ch: vec[str] = split_ws_tokens(left);
+        var rhs: vec[str] = split_ws_tokens(right);
+        if (.len(ch) == 0 or .len(rhs) != 1) { report "invalid alpha after slash"; };
+        return { channels = ch, has_alpha = true, alpha = rhs[0], uses_comma = false };
+    };
+    return { channels = split_ws_tokens(s), has_alpha = false, alpha = "", uses_comma = false };
+};
+
+fun css_args_valid(args[bor]: CssArgs, base_n: int): bol = {
+    var cn: int = .len(args.channels);
+    if (args.has_alpha) { return cn == base_n; };
+    if (args.uses_comma) { return cn == base_n or cn == base_n + 1; };
+    return cn == base_n;
+};
+
+fun css_args_alpha(args[bor]: CssArgs, base_n: int): str = {
+    if (args.has_alpha) { return args.alpha; };
+    if (args.uses_comma and .len(args.channels) == base_n + 1) { return args.channels[base_n]; };
+    return "";
+};
+
+fun parse_hex_color_full(raw: str): Color / str = {
+    var[mut] s: str = std::strn::trim(raw);
+    if (std::strn::starts_with(s, "#")) {
+        s = std::strn::sub(s, 1, .len(s) - 1);
+    };
+    var bs: vec[u8] = .str_bytes(s);
+    var n: int = .len(bs);
+    if (n == 3 or n == 6 or n == 9 or n == 12) {
+        var csz: int = n / 3;
+        var r: int = parse_hex_comp([bor]bs, 0, csz);
+        var g: int = parse_hex_comp([bor]bs, csz, csz);
+        var b: int = parse_hex_comp([bor]bs, csz * 2, csz);
+        if (r < 0 or g < 0 or b < 0) { report "invalid hex digits"; };
+        return color_rgb(r, g, b);
+    };
+    if (n == 4 or n == 8) {
+        var csz: int = n / 4;
+        var r: int = parse_hex_comp([bor]bs, 0, csz);
+        var g: int = parse_hex_comp([bor]bs, csz, csz);
+        var b: int = parse_hex_comp([bor]bs, csz * 2, csz);
+        var a: int = parse_hex_comp([bor]bs, csz * 3, csz);
+        if (r < 0 or g < 0 or b < 0 or a < 0) { report "invalid hex digits"; };
+        return color_rgba(r, g, b, a);
+    };
+    report "invalid hex length";
+};
+
+fun parse_x11_rgb(low: str): Color / str = {
+    var rest: str = std::strn::sub(low, 4, .len(low) - 4);
+    var parts: vec[str] = std::strn::split(rest, "/");
+    if (.len(parts) != 3) { report "invalid X11 rgb spec"; };
+    var rb: vec[u8] = .str_bytes(parts[0]);
+    var gb: vec[u8] = .str_bytes(parts[1]);
+    var bb: vec[u8] = .str_bytes(parts[2]);
+    var r: int = parse_hex_comp([bor]rb, 0, .len(rb));
+    var g: int = parse_hex_comp([bor]gb, 0, .len(gb));
+    var b: int = parse_hex_comp([bor]bb, 0, .len(bb));
+    if (r < 0 or g < 0 or b < 0) { report "invalid X11 hex channels"; };
+    return color_rgb(r, g, b);
+};
+
+fun parse_css_functional(low: str): Color / str = {
+    var lp: int = std::strn::find(low, "(");
+    var rp: int = std::strn::find(low, ")");
+    if (lp <= 0 or rp != .len(low) - 1 or rp <= lp) { report "invalid functional color"; };
+    var fn_name: str = std::strn::sub(low, 0, lp);
+    var inner: str = std::strn::sub(low, lp + 1, rp - lp - 1);
+    var parsed_args: CssArgs = split_css_args(inner) || report;
+    var args: vec[str] = parsed_args.channels;
+    var allow_none: bol = not parsed_args.uses_comma;
+    var srgb_sp: space::RgbSpace = space::space_srgb();
+
+    if ((fn_name == "rgb" or fn_name == "rgba") and css_args_valid([bor]parsed_args, 3)) {
+        var p0: bol = std::strn::ends_with(args[0], "%");
+        var p1: bol = std::strn::ends_with(args[1], "%");
+        var p2: bol = std::strn::ends_with(args[2], "%");
+        if (parsed_args.uses_comma and (p0 != p1 or p1 != p2)) {
+            report "cannot mix percentages and numbers in legacy comma rgb()";
+        };
+        var[mut] r: flt = parse_pct_or_num_ex(args[0], allow_none) || report;
+        var[mut] g: flt = parse_pct_or_num_ex(args[1], allow_none) || report;
+        var[mut] b: flt = parse_pct_or_num_ex(args[2], allow_none) || report;
+        if (p0) { r = r / 100.0; } else { r = r / 255.0; };
+        if (p1) { g = g / 100.0; } else { g = g / 255.0; };
+        if (p2) { b = b / 100.0; } else { b = b / 255.0; };
+        var[mut] out: Color = color_from_rgb({ r = r, g = g, b = b });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, allow_none) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if ((fn_name == "hsl" or fn_name == "hsla") and css_args_valid([bor]parsed_args, 3)) {
+        if (parsed_args.uses_comma and (not std::strn::ends_with(args[1], "%") or not std::strn::ends_with(args[2], "%"))) {
+            report "legacy comma hsl() requires percentage saturation and lightness";
+        };
+        var h: flt = parse_angle_deg_ex(args[0], allow_none) || report;
+        var s: flt = (parse_pct_or_num_ex(args[1], allow_none) || report) / 100.0;
+        var l: flt = (parse_pct_or_num_ex(args[2], allow_none) || report) / 100.0;
+        var[mut] out: Color = color_from_hsl({ h = h, s = math::clamp01(s), l = math::clamp01(l) });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, allow_none) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if ((fn_name == "hsv" or fn_name == "hsva") and css_args_valid([bor]parsed_args, 3)) {
+        var h: flt = parse_angle_deg_ex(args[0], allow_none) || report;
+        var s: flt = (parse_pct_or_num_ex(args[1], allow_none) || report) / 100.0;
+        var v: flt = (parse_pct_or_num_ex(args[2], allow_none) || report) / 100.0;
+        var[mut] out: Color = color_from_hsv({ h = h, s = math::clamp01(s), v = math::clamp01(v) });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, allow_none) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "hwb" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var h: flt = parse_angle_deg_ex(args[0], true) || report;
+        var w: flt = (parse_pct_or_num_ex(args[1], true) || report) / 100.0;
+        var b: flt = (parse_pct_or_num_ex(args[2], true) || report) / 100.0;
+        var[mut] out: Color = color_from_hwb({ h = h, w = math::max_flt(0.0, w), b = math::max_flt(0.0, b) });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "oklab" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var[mut] l: flt = parse_pct_or_num_ex(args[0], true) || report;
+        if (std::strn::ends_with(args[0], "%")) { l = l / 100.0; };
+        var[mut] a: flt = parse_pct_or_num_ex(args[1], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { a = (a / 100.0) * 0.4; };
+        var[mut] b: flt = parse_pct_or_num_ex(args[2], true) || report;
+        if (std::strn::ends_with(args[2], "%")) { b = (b / 100.0) * 0.4; };
+        var[mut] out: Color = color_from_oklab({ l = l, a = a, b = b });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "oklch" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var[mut] l: flt = parse_pct_or_num_ex(args[0], true) || report;
+        if (std::strn::ends_with(args[0], "%")) { l = l / 100.0; };
+        var[mut] c: flt = parse_pct_or_num_ex(args[1], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { c = (c / 100.0) * 0.4; };
+        c = math::max_flt(0.0, c);
+        var h: flt = parse_angle_deg_ex(args[2], true) || report;
+        var[mut] out: Color = color_from_oklch({ l = l, c = c, h = h });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "oklrab" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var[mut] lr: flt = parse_pct_or_num_ex(args[0], true) || report;
+        if (std::strn::ends_with(args[0], "%")) { lr = lr / 100.0; };
+        var[mut] a: flt = parse_pct_or_num_ex(args[1], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { a = (a / 100.0) * 0.4; };
+        var[mut] b: flt = parse_pct_or_num_ex(args[2], true) || report;
+        if (std::strn::ends_with(args[2], "%")) { b = (b / 100.0) * 0.4; };
+        var[mut] out: Color = color_from_oklrab({ lr = lr, a = a, b = b });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "oklrch" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var[mut] lr: flt = parse_pct_or_num_ex(args[0], true) || report;
+        if (std::strn::ends_with(args[0], "%")) { lr = lr / 100.0; };
+        var[mut] c: flt = parse_pct_or_num_ex(args[1], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { c = (c / 100.0) * 0.4; };
+        c = math::max_flt(0.0, c);
+        var h: flt = parse_angle_deg_ex(args[2], true) || report;
+        var[mut] out: Color = color_from_oklrch({ lr = lr, c = c, h = h });
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "lab" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var l: flt = math::clamp_flt(parse_pct_or_num_ex(args[0], true) || report, 0.0, 100.0);
+        var[mut] a: flt = parse_pct_or_num_ex(args[1], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { a = (a / 100.0) * 125.0; };
+        var[mut] b: flt = parse_pct_or_num_ex(args[2], true) || report;
+        if (std::strn::ends_with(args[2], "%")) { b = (b / 100.0) * 125.0; };
+        var raw_rgb: model::Rgb = model::lab_d50_to_rgb({ l = l, a = a, b = b });
+        var[mut] out: Color = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(math::vec3(raw_rgb.r, raw_rgb.g, raw_rgb.b), [bor]srgb_sp)));
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "lch" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 3)) {
+        var l: flt = math::clamp_flt(parse_pct_or_num_ex(args[0], true) || report, 0.0, 100.0);
+        var[mut] c: flt = parse_pct_or_num_ex(args[1], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { c = (c / 100.0) * 150.0; };
+        c = math::max_flt(0.0, c);
+        var h: flt = parse_angle_deg_ex(args[2], true) || report;
+        var lab: model::Lab = model::lchab_to_lab({ l = l, c = c, h = h });
+        var raw_rgb: model::Rgb = model::lab_d50_to_rgb(lab);
+        var[mut] out: Color = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(math::vec3(raw_rgb.r, raw_rgb.g, raw_rgb.b), [bor]srgb_sp)));
+        var al_str: str = css_args_alpha([bor]parsed_args, 3);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if ((fn_name == "cmyk" or fn_name == "device-cmyk") and css_args_valid([bor]parsed_args, 4)) {
+        var[mut] c: flt = parse_pct_or_num_ex(args[0], allow_none) || report;
+        var[mut] m: flt = parse_pct_or_num_ex(args[1], allow_none) || report;
+        var[mut] y: flt = parse_pct_or_num_ex(args[2], allow_none) || report;
+        var[mut] k: flt = parse_pct_or_num_ex(args[3], allow_none) || report;
+        if (std::strn::ends_with(args[0], "%")) { c = c / 100.0; };
+        if (std::strn::ends_with(args[1], "%")) { m = m / 100.0; };
+        if (std::strn::ends_with(args[2], "%")) { y = y / 100.0; };
+        if (std::strn::ends_with(args[3], "%")) { k = k / 100.0; };
+        var[mut] out: Color = color_from_cmyk({ c = c, m = m, y = y, k = k });
+        var al_str: str = css_args_alpha([bor]parsed_args, 4);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, allow_none) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if ((fn_name == "gray" or fn_name == "grey") and css_args_valid([bor]parsed_args, 1)) {
+        var[mut] g: flt = parse_pct_or_num_ex(args[0], allow_none) || report;
+        if (std::strn::ends_with(args[0], "%")) { g = g / 100.0; };
+        var[mut] out: Color = color_from_rgb({ r = g, g = g, b = g });
+        var al_str: str = css_args_alpha([bor]parsed_args, 1);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, allow_none) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    if (fn_name == "color" and not parsed_args.uses_comma and css_args_valid([bor]parsed_args, 4)) {
+        var sp_name: str = args[0];
+        var[mut] c1: flt = parse_pct_or_num_ex(args[1], true) || report;
+        var[mut] c2: flt = parse_pct_or_num_ex(args[2], true) || report;
+        var[mut] c3: flt = parse_pct_or_num_ex(args[3], true) || report;
+        if (std::strn::ends_with(args[1], "%")) { c1 = c1 / 100.0; };
+        if (std::strn::ends_with(args[2], "%")) { c2 = c2 / 100.0; };
+        if (std::strn::ends_with(args[3], "%")) { c3 = c3 / 100.0; };
+        var[mut] out: Color = color_default();
+        if (sp_name == "srgb") {
+            out = color_from_rgb({ r = c1, g = c2, b = c3 });
+        } else if (sp_name == "srgb-linear") {
+            out = color_from_rgb(model::rgb_from_linear({ r = c1, g = c2, b = c3 }));
+        } else if (sp_name == "display-p3") {
+            out = color_from_display_p3(c1, c2, c3);
+        } else if (sp_name == "a98-rgb") {
+            var src: space::RgbSpace = space::space_adobe_rgb();
+            var v: math::Vec3 = space::convert_rgb_space(math::vec3(c1, c2, c3), [bor]src, [bor]srgb_sp, adapt::AdaptMethod::Bradford);
+            out = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(v, [bor]srgb_sp)));
+        } else if (sp_name == "prophoto-rgb") {
+            var src: space::RgbSpace = space::space_prophoto_rgb();
+            var v: math::Vec3 = space::convert_rgb_space(math::vec3(c1, c2, c3), [bor]src, [bor]srgb_sp, adapt::AdaptMethod::Bradford);
+            out = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(v, [bor]srgb_sp)));
+        } else if (sp_name == "rec2020") {
+            var src: space::RgbSpace = space::space_rec2020();
+            var v: math::Vec3 = space::convert_rgb_space(math::vec3(c1, c2, c3), [bor]src, [bor]srgb_sp, adapt::AdaptMethod::Bradford);
+            out = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(v, [bor]srgb_sp)));
+        } else if (sp_name == "xyz" or sp_name == "xyz-d65") {
+            var raw_rgb: model::Rgb = model::xyz_to_rgb({ x = c1, y = c2, z = c3 });
+            out = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(math::vec3(raw_rgb.r, raw_rgb.g, raw_rgb.b), [bor]srgb_sp)));
+        } else if (sp_name == "xyz-d50") {
+            var adapted: math::Vec3 = adapt::adapt_xyz(math::vec3(c1, c2, c3), white_point::d50(), white_point::d65(), adapt::AdaptMethod::Bradford);
+            var raw_rgb: model::Rgb = model::xyz_to_rgb({ x = adapted.x, y = adapted.y, z = adapted.z });
+            out = color_from_rgb(model::rgb_from_vec(space::clip_perceptual(math::vec3(raw_rgb.r, raw_rgb.g, raw_rgb.b), [bor]srgb_sp)));
+        } else {
+            report "unsupported CSS color() space";
+        };
+        var al_str: str = css_args_alpha([bor]parsed_args, 4);
+        if (.len(al_str) > 0) {
+            var al: flt = parse_alpha_tok_ex(al_str, true) || report;
+            out = out.with_alpha(al);
+        };
+        return out;
+    };
+
+    report "unrecognized CSS color function";
+};
+
+fun[exp] wire_tone_to_u8(m: int): u8 = {
+    if (m == WIRE_TONE_OKLAB) { return TONE_MODE_OKLAB; };
+    if (m == WIRE_TONE_OKLCH) { return TONE_MODE_OKLCH; };
+    if (m == WIRE_TONE_SRGB) { return TONE_MODE_SRGB; };
+    return TONE_MODE_DEFAULT;
+};
+
+fun apply_sgr_sub_tone(c: Color, subs[bor]: vec[str], tone_idx: int): Color / str = {
+    var sn: int = .len(subs);
+    if (tone_idx >= sn) { return c; };
+    if (sn > tone_idx + 2) { report "extra ANSI SGR tone subparameters"; };
+    var tv: int = parse_uint_strict(subs[tone_idx]);
+    if (tv < 0 or tv > 255) { report "invalid ANSI SGR tone"; };
+    if (tone_idx + 1 < sn) {
+        var mv: int = parse_uint_strict(subs[tone_idx + 1]);
+        if (mv < 0 or mv > 2) { report "invalid ANSI SGR tone mode"; };
+        return c.with_tone_mode(tv, wire_tone_to_u8(mv));
+    };
+    return c.with_tone(tv);
+};
+
+// Parse ANSI SGR color sequences (standard/bright/default, 256-color, 24-bit semicolon or colon, optional tones).
+fun parse_ansi_sgr_color(raw: str): Color / str = {
+    var[mut] s: str = std::strn::trim(raw);
+    if (not std::strn::starts_with(s, "\e[") or not std::strn::ends_with(s, "m")) {
+        report "invalid ANSI SGR sequence";
+    };
+    s = std::strn::sub(s, 2, .len(s) - 3);
+    if (.len(s) == 0) { return color_default(); };
+    var[mut] ci: int = 0;
+    while (ci < .len(s)) {
+        var b: int = std::strn::byte_at(s, ci);
+        if (not ((b >= 48 and b <= 57) or b == 58 or b == 59)) {
+            report "invalid character in ANSI SGR sequence";
+        };
+        ci = ci + 1;
+    };
+    var params: vec[str] = std::strn::split(s, ";");
+    var pn: int = .len(params);
+    var[mut] has_col: bol = false;
+    var[mut] out_col: Color = color_default();
+    var[mut] i: int = 0;
+    while (i < pn) {
+        var p: str = params[i];
+        if (.len(p) == 0) {
+            has_col = true;
+            out_col = color_default();
+            i = i + 1;
+        } else {
+            var subs: vec[str] = std::strn::split(p, ":");
+            var sn: int = .len(subs);
+            var head: int = parse_uint_strict(subs[0]);
+            if (head < 0 or head > 107) {
+                report "invalid ANSI SGR parameter";
+            };
+            if (head == 0) {
+                if (sn > 1) { report "unexpected subparameters on SGR 0"; };
+                has_col = true;
+                out_col = color_default();
+            } else if (head == 38 or head == 48 or head == 58) {
+                if (sn >= 2) {
+                    var mode: int = parse_uint_strict(subs[1]);
+                    if (mode == 5) {
+                        if (sn < 3) { report "truncated ANSI256 color"; };
+                        var idx: int = parse_uint_strict(subs[2]);
+                        if (idx < 0 or idx > 255) { report "invalid ANSI256 index"; };
+                        out_col = apply_sgr_sub_tone(color_index(idx), [bor]subs, 3) || report;
+                        has_col = true;
+                    } else if (mode == 2) {
+                        if (sn < 5) { report "truncated ANSI RGB color"; };
+                        var[mut] off: int = 2;
+                        if (subs[2] == "") {
+                            off = 3;
+                        } else if (sn == 5) {
+                            off = 2;
+                        } else if (parse_uint_strict(subs[2]) == 0 and (sn == 6 or sn == 8)) {
+                            off = 3;
+                        } else if (parse_uint_strict(subs[2]) == 0 and sn == 7) {
+                            var s6: int = parse_uint_strict(subs[6]);
+                            if (s6 > 2) { off = 3; } else { off = 2; };
+                        } else if (sn == 6 or sn == 7) {
+                            off = 2;
+                        } else {
+                            report "invalid ANSI RGB subparameter count";
+                        };
+                        if (off + 2 >= sn) { report "truncated ANSI RGB color"; };
+                        var r: int = parse_uint_strict(subs[off]);
+                        var g: int = parse_uint_strict(subs[off + 1]);
+                        var b: int = parse_uint_strict(subs[off + 2]);
+                        if (r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255) {
+                            report "invalid ANSI RGB channel";
+                        };
+                        out_col = apply_sgr_sub_tone(color_rgb(r, g, b), [bor]subs, off + 3) || report;
+                        has_col = true;
+                    } else {
+                        report "invalid extended ANSI SGR color mode";
+                    };
+                } else {
+                    if (i + 1 >= pn) { report "truncated extended ANSI SGR color"; };
+                    var mode: int = parse_uint_strict(params[i + 1]);
+                    if (mode == 5) {
+                        if (i + 2 >= pn) { report "truncated ANSI256 color"; };
+                        var idx: int = parse_uint_strict(params[i + 2]);
+                        if (idx < 0 or idx > 255) { report "invalid ANSI256 index"; };
+                        out_col = color_index(idx);
+                        has_col = true;
+                        i = i + 2;
+                    } else if (mode == 2) {
+                        var[mut] base_off: int = i + 2;
+                        var[mut] step: int = 4;
+                        if (i + 2 < pn and .len(params[i + 2]) == 0) {
+                            base_off = i + 3;
+                            step = 5;
+                        };
+                        if (base_off + 2 >= pn) { report "truncated ANSI RGB color"; };
+                        var r: int = parse_uint_strict(params[base_off]);
+                        var g: int = parse_uint_strict(params[base_off + 1]);
+                        var b: int = parse_uint_strict(params[base_off + 2]);
+                        if (r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255) {
+                            report "invalid ANSI RGB channel";
+                        };
+                        out_col = color_rgb(r, g, b);
+                        has_col = true;
+                        i = i + step;
+                    } else {
+                        report "invalid extended ANSI SGR color mode";
+                    };
+                };
+            } else if (head >= 30 and head <= 37) {
+                out_col = apply_sgr_sub_tone(color_index(head - 30), [bor]subs, 1) || report;
+                has_col = true;
+            } else if (head >= 40 and head <= 47) {
+                out_col = apply_sgr_sub_tone(color_index(head - 40), [bor]subs, 1) || report;
+                has_col = true;
+            } else if (head >= 90 and head <= 97) {
+                out_col = apply_sgr_sub_tone(color_index(head - 90 + 8), [bor]subs, 1) || report;
+                has_col = true;
+            } else if (head >= 100 and head <= 107) {
+                out_col = apply_sgr_sub_tone(color_index(head - 100 + 8), [bor]subs, 1) || report;
+                has_col = true;
+            } else if (head == 39 or head == 49 or head == 59) {
+                out_col = apply_sgr_sub_tone(color_default(), [bor]subs, 1) || report;
+                has_col = true;
+            } else if (head == 4 and sn == 2) {
+                var ulv: int = parse_uint_strict(subs[1]);
+                if (ulv < 0 or ulv > 5) { report "invalid underline style subparameter"; };
+            } else if (sn > 1) {
+                report "unexpected ANSI SGR subparameters";
+            };
+            i = i + 1;
+        };
+    };
+    if (not has_col) { report "invalid ANSI SGR color"; };
+    return out_col;
+};
+
+// Parse OSC 21 @opacity suffix as permille 0..1000 (returns -1 when absent or invalid).
+fun[exp] parse_opacity_permille(spec: str): int = {
+    var at_pos: int = std::strn::find(spec, "@");
+    if (at_pos < 0) { return 0 - 1; };
+    var rest: str = std::strn::trim(std::strn::sub(spec, at_pos + 1, .len(spec) - at_pos - 1));
+    if (.len(rest) == 0 or std::strn::starts_with(rest, "-")) { return 0 - 1; };
+    if (std::strn::ends_with(rest, "%")) {
+        var f: flt = parse_number_strict(std::strn::sub(rest, 0, .len(rest) - 1)) || (0.0 - 1.0);
+        if (f < 0.0) { return 0 - 1; };
+        var fc: flt = math::clamp_flt(f, 0.0, 100.0);
+        return math::clamp_int(math::round_int(fc * 10.0), 0, 1000);
+    };
+    var has_float_syntax: bol = std::strn::find(rest, ".") >= 0
+    or std::strn::find(rest, "e") >= 0
+    or std::strn::find(rest, "E") >= 0;
+    var f: flt = parse_number_strict(rest) || (0.0 - 1.0);
+    if (f < 0.0) { return 0 - 1; };
+    if (has_float_syntax) {
+        return math::clamp_int(math::round_int(math::clamp01(f) * 1000.0), 0, 1000);
+    };
+    var fc: flt = math::clamp_flt(f, 0.0, 1000.0);
+    return math::clamp_int(math::round_int(fc), 0, 1000);
+};
+
+// Parse any color specification into canonical Color.
+fun[exp] parse_color(spec: str): Color / str = {
+    var[mut] s: str = std::strn::trim(spec);
+    if (.len(s) == 0) { report "empty color string"; };
+    var at_pos: int = std::strn::find(s, "@");
+    var[mut] op: int = 0 - 1;
+    if (at_pos >= 0) {
+        op = parse_opacity_permille(s);
+        if (op < 0) { report "invalid @opacity suffix"; };
+        s = std::strn::trim(std::strn::sub(s, 0, at_pos));
+    };
+    if (.len(s) == 0) { report "empty color string"; };
+
+    var[mut] result: Color = color_default();
+    var[mut] parsed: bol = false;
+
+    if (std::strn::starts_with(s, "\e[")) {
+        result = parse_ansi_sgr_color(s) || report;
+        parsed = true;
+    };
+    if (not parsed and std::strn::starts_with(s, "#")) {
+        result = parse_hex_color_full(s) || report;
+        parsed = true;
+    };
+    var low: str = std::strn::to_lower(s);
+    if (not parsed and low == "transparent") {
+        result = color_rgba(0, 0, 0, 0);
+        parsed = true;
+    };
+    if (not parsed and std::strn::starts_with(low, "rgb:")) {
+        result = parse_x11_rgb(low) || report;
+        parsed = true;
+    };
+    if (not parsed and std::strn::find(low, "(") > 0) {
+        result = parse_css_functional(low) || report;
+        parsed = true;
+    };
+    if (not parsed) {
+        var nm: int = named_u24(low);
+        if (nm >= 0) {
+            result = color_from_u24(nm);
+            parsed = true;
+        };
+    };
+    var slen: int = .len(s);
+    if (not parsed and (slen == 3 or slen == 4 or slen == 6 or slen == 8 or slen == 9 or slen == 12)) {
+        var hex_ok: Color = parse_hex_color_full(s) || color_default();
+        if (hex_ok.kind == KIND_RGB) {
+            result = hex_ok;
+            parsed = true;
+        };
+    };
+    if (not parsed) {
+        report "unrecognized color specification";
+    };
+    if (op >= 0) {
+        result = result.with_alpha(.int_to_flt(op) / 1000.0);
+    };
+    return result;
+};
+
+fun[exp] parse(spec: str): Color / str = {
+    var c: Color = parse_color(spec) || report;
+    return c;
+};
+
+fun is_hex6(s: str): bol = {
+    if (.len(s) != 6) { return false; };
+    var[mut] i: int = 0;
+    while (i < 6) {
+        if (hex_val_byte(std::strn::byte_at(s, i)) < 0) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+// Parse an RGB color into packed 0xRRGGBB or -1 (accepts #hex, bare 6-hex, rgb:, CSS functional, named).
+fun[exp] parse_u24(spec: str): int = {
+    var s: str = std::strn::trim(spec);
+    if (.len(s) == 0 or std::strn::find(s, "@") >= 0) { return 0 - 1; };
+    var low: str = std::strn::to_lower(s);
+    if (not std::strn::starts_with(s, "#")
+        and not std::strn::starts_with(low, "rgb:")
+        and std::strn::find(low, "(") < 0
+        and named_u24(low) < 0
+        and not is_hex6(s)) {
+        return 0 - 1;
+    };
+    var c: Color = parse_color(s) || color_default();
+    if (c.kind != KIND_RGB) { return 0 - 1; };
+    return color_to_u24(c);
+};
+
+// Parse tone curve name or wire ID (0=oklab, 1=oklch, 2=srgb, -1=invalid).
+fun[exp] parse_tone_mode(spec: str): int = {
+    var low: str = std::strn::to_lower(std::strn::trim(spec));
+    if (low == "oklab" or low == "lab" or low == "0") { return WIRE_TONE_OKLAB; };
+    if (low == "oklch" or low == "lch" or low == "1") { return WIRE_TONE_OKLCH; };
+    if (low == "srgb" or low == "rgb" or low == "linear" or low == "2") { return WIRE_TONE_SRGB; };
+    return 0 - 1;
+};
+
+fun find_last_slash_after_paren(s: str): int = {
+    var n: int = .len(s);
+    var[mut] depth: int = 0;
+    var[mut] last: int = 0 - 1;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b == 40) { depth = depth + 1; }
+        else if (b == 41 and depth > 0) { depth = depth - 1; }
+        else if (b == 47 and depth == 0) { last = i; };
+        i = i + 1;
+    };
+    return last;
+};
+
+fun find_last_sign_after_paren(s: str): int = {
+    var n: int = .len(s);
+    var[mut] depth: int = 0;
+    var[mut] last: int = 0 - 1;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b == 40) { depth = depth + 1; }
+        else if (b == 41 and depth > 0) { depth = depth - 1; }
+        else if (i > 0 and depth == 0 and (b == 43 or b == 45)) { last = i; };
+        i = i + 1;
+    };
+    return last;
+};
+
+typ ToneTail: rec = {
+    tone: int,
+    mode: int,
+    ok: bol,
+};
+
+fun parse_tone_tail(tail_s: str): ToneTail = {
+    var col_i: int = std::strn::find(tail_s, ":");
+    var[mut] tone_str: str = tail_s;
+    var[mut] parsed_mode: int = 0 - 1;
+    if (col_i > 0 and col_i + 1 < .len(tail_s)) {
+        tone_str = std::strn::sub(tail_s, 0, col_i);
+        var mstr: str = std::strn::sub(tail_s, col_i + 1, .len(tail_s) - col_i - 1);
+        parsed_mode = parse_tone_mode(mstr);
+        if (parsed_mode < 0) { return { tone = 0, mode = 0 - 1, ok = false }; };
+    } else if (col_i >= 0) {
+        return { tone = 0, mode = 0 - 1, ok = false };
+    };
+    var tv: int = parse_uint_strict(tone_str);
+    if (tv >= 0 and tv <= 255) {
+        return { tone = tv + 1, mode = parsed_mode, ok = true };
+    };
+    return { tone = 0, mode = 0 - 1, ok = false };
+};
+
+fun[exp] is_plain_idx_digits(s: str): bol = {
+    var n: int = .len(s);
+    if (n < 1 or n > 3) { return false; };
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b < 48 or b > 57) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+// Parse universal color token (p1/145, color4/200:oklch, bg/220, fg/60, def/128, #rrggbb/145, bg+12).
+fun[exp] parse_color_token(spec: str): ColorTok = {
+    var s: str = std::strn::trim(spec);
+    if (.len(s) == 0) { return empty_color_tok(); };
+    var[mut] base: str = s;
+    var[mut] delta: int = 0;
+    var[mut] tone: int = 0;
+    var[mut] tone_mode: int = 0 - 1;
+    var low_all: str = std::strn::to_lower(s);
+    if (std::strn::starts_with(low_all, "rgb:")) {
+        var rest_x: str = std::strn::sub(s, 4, .len(s) - 4);
+        var xp: vec[str] = std::strn::split(rest_x, "/");
+        if (.len(xp) == 4) {
+            var tt: ToneTail = parse_tone_tail(xp[3]);
+            if (tt.ok) {
+                base = "rgb:" + xp[0] + "/" + xp[1] + "/" + xp[2];
+                tone = tt.tone;
+                tone_mode = tt.mode;
+            };
+        };
+    } else {
+        var slash_i: int = find_last_slash_after_paren(s);
+        if (slash_i > 0 and slash_i + 1 < .len(s)) {
+            var tail_s: str = std::strn::sub(s, slash_i + 1, .len(s) - slash_i - 1);
+            var tt: ToneTail = parse_tone_tail(tail_s);
+            if (tt.ok) {
+                base = std::strn::sub(s, 0, slash_i);
+                tone = tt.tone;
+                tone_mode = tt.mode;
+            };
+        };
+    };
+    if (tone == 0) {
+        var sep_i: int = find_last_sign_after_paren(base);
+        if (sep_i > 0 and sep_i + 1 < .len(base)) {
+            var tail: str = std::strn::sub(base, sep_i + 1, .len(base) - sep_i - 1);
+            var dv: int = parse_uint_strict(tail);
+            if (dv >= 0 and dv <= 100) {
+                var is_minus: bol = std::strn::byte_at(base, sep_i) == 45;
+                base = std::strn::sub(base, 0, sep_i);
+                if (is_minus) { delta = 0 - dv; } else { delta = dv; };
+            };
+        };
+    };
+    var low: str = std::strn::to_lower(base);
+    if (low == "def" or low == "default") {
+        return { kind = COL_TOK_DEF, rgb = 0, idx = 0 - 1, delta = delta, tone = tone, tone_mode = tone_mode };
+    };
+    if (low == "fg") {
+        return { kind = COL_TOK_FG, rgb = 0, idx = 0 - 1, delta = delta, tone = tone, tone_mode = tone_mode };
+    };
+    if (low == "bg") {
+        return { kind = COL_TOK_BG, rgb = 0, idx = 0 - 1, delta = delta, tone = tone, tone_mode = tone_mode };
+    };
+    if (std::strn::starts_with(low, "idx:")) {
+        var rest: str = std::strn::sub(low, 4, .len(low) - 4);
+        var ci: int = parse_uint_strict(rest);
+        if (ci >= 0 and ci <= 255) {
+            return { kind = COL_TOK_IDX, rgb = 0, idx = ci, delta = delta, tone = tone, tone_mode = tone_mode };
+        };
+        return empty_color_tok();
+    };
+    if (std::strn::starts_with(low, "color") and .len(low) >= 6) {
+        var restc: str = std::strn::sub(low, 5, .len(low) - 5);
+        var cic: int = parse_uint_strict(restc);
+        if (cic >= 0 and cic <= 255) {
+            return { kind = COL_TOK_IDX, rgb = 0, idx = cic, delta = delta, tone = tone, tone_mode = tone_mode };
+        };
+    };
+    if ((std::strn::starts_with(low, "p") or std::strn::starts_with(low, "c")) and .len(low) >= 2) {
+        var restp: str = std::strn::sub(low, 1, .len(low) - 1);
+        if (is_plain_idx_digits(restp)) {
+            var cip: int = parse_uint_strict(restp);
+            if (cip >= 0 and cip <= 255) {
+                return { kind = COL_TOK_IDX, rgb = 0, idx = cip, delta = delta, tone = tone, tone_mode = tone_mode };
+            };
+        };
+    };
+    if (tone > 0 and is_plain_idx_digits(low)) {
+        var ci_bare: int = parse_uint_strict(low);
+        if (ci_bare >= 0 and ci_bare <= 255) {
+            return { kind = COL_TOK_IDX, rgb = 0, idx = ci_bare, delta = delta, tone = tone, tone_mode = tone_mode };
+        };
+    };
+    var rgb: int = parse_u24(base);
+    if (rgb >= 0) {
+        return { kind = COL_TOK_RGB, rgb = rgb, idx = 0 - 1, delta = delta, tone = tone, tone_mode = tone_mode };
+    };
+    return empty_color_tok();
+};

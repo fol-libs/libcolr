@@ -1,0 +1,25 @@
+// Top-level libcolr library facade and leaf color-science module re-exports.
+
+use std: pkg = {"std"};
+use[exp] math: loc = {"math"};
+use[exp] channel: loc = {"channel"};
+use[exp] encoding: loc = {"encoding"};
+use[exp] white_point: loc = {"white_point"};
+use[exp] adapt: loc = {"adapt"};
+use[exp] space: loc = {"space"};
+use[exp] model: loc = {"model"};
+
+con[exp] VERSION: str = "0.1.0";
+
+typ[exp] Alpha(C): rec = {
+    color: C,
+    alpha: flt,
+};
+
+fun[exp] alpha_new(C)(color: C, alpha: flt): Alpha[C] = {
+    return { color = color, alpha = math::clamp01(alpha) };
+};
+
+fun[exp] alpha_opaque(C)(color: C): Alpha[C] = {
+    return { color = color, alpha = 1.0 };
+};

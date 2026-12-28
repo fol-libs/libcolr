@@ -1,0 +1,110 @@
+// 3-element vector and 3x3 matrix algebra for color space and chromatic adaptation transforms.
+
+typ[exp] Vec3: rec = {
+    x: flt,
+    y: flt,
+    z: flt,
+};
+
+typ[exp] Mat3: rec = {
+    m00: flt,
+    m01: flt,
+    m02: flt,
+    m10: flt,
+    m11: flt,
+    m12: flt,
+    m20: flt,
+    m21: flt,
+    m22: flt,
+};
+
+fun[exp] vec3(x: flt, y: flt, z: flt): Vec3 = {
+    return { x = x, y = y, z = z };
+};
+
+fun[exp] mat3(
+    m00: flt, m01: flt, m02: flt,
+    m10: flt, m11: flt, m12: flt,
+    m20: flt, m21: flt, m22: flt,
+): Mat3 = {
+    return {
+        m00 = m00, m01 = m01, m02 = m02,
+        m10 = m10, m11 = m11, m12 = m12,
+        m20 = m20, m21 = m21, m22 = m22,
+    };
+};
+
+fun[exp] mat3_identity(): Mat3 = {
+    return mat3(
+        1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0,
+        0.0, 0.0, 1.0,
+    );
+};
+
+fun[exp] mat3_diag(d0: flt, d1: flt, d2: flt): Mat3 = {
+    return mat3(
+        d0, 0.0, 0.0,
+        0.0, d1, 0.0,
+        0.0, 0.0, d2,
+    );
+};
+
+fun[exp] mat3_mul_vec(m[bor]: Mat3, v: Vec3): Vec3 = {
+    return {
+        x = (m.m00 * v.x) + (m.m01 * v.y) + (m.m02 * v.z),
+        y = (m.m10 * v.x) + (m.m11 * v.y) + (m.m12 * v.z),
+        z = (m.m20 * v.x) + (m.m21 * v.y) + (m.m22 * v.z),
+    };
+};
+
+fun[exp] mat3_mul_mat(a[bor]: Mat3, b[bor]: Mat3): Mat3 = {
+    return {
+        m00 = (a.m00 * b.m00) + (a.m01 * b.m10) + (a.m02 * b.m20),
+        m01 = (a.m00 * b.m01) + (a.m01 * b.m11) + (a.m02 * b.m21),
+        m02 = (a.m00 * b.m02) + (a.m01 * b.m12) + (a.m02 * b.m22),
+        m10 = (a.m10 * b.m00) + (a.m11 * b.m10) + (a.m12 * b.m20),
+        m11 = (a.m10 * b.m01) + (a.m11 * b.m11) + (a.m12 * b.m21),
+        m12 = (a.m10 * b.m02) + (a.m11 * b.m12) + (a.m12 * b.m22),
+        m20 = (a.m20 * b.m00) + (a.m21 * b.m10) + (a.m22 * b.m20),
+        m21 = (a.m20 * b.m01) + (a.m21 * b.m11) + (a.m22 * b.m21),
+        m22 = (a.m20 * b.m02) + (a.m21 * b.m12) + (a.m22 * b.m22),
+    };
+};
+
+fun[exp] mat3_transpose(m[bor]: Mat3): Mat3 = {
+    return {
+        m00 = m.m00, m01 = m.m10, m02 = m.m20,
+        m10 = m.m01, m11 = m.m11, m12 = m.m21,
+        m20 = m.m02, m21 = m.m12, m22 = m.m22,
+    };
+};
+
+fun[exp] mat3_det(m[bor]: Mat3): flt = {
+    var c00: flt = (m.m11 * m.m22) - (m.m12 * m.m21);
+    var c01: flt = (m.m10 * m.m22) - (m.m12 * m.m20);
+    var c02: flt = (m.m10 * m.m21) - (m.m11 * m.m20);
+    return (m.m00 * c00) - (m.m01 * c01) + (m.m02 * c02);
+};
+
+fun[exp] mat3_invert(m[bor]: Mat3): Mat3 / str = {
+    var c00: flt = (m.m11 * m.m22) - (m.m12 * m.m21);
+    var c01: flt = (m.m12 * m.m20) - (m.m10 * m.m22);
+    var c02: flt = (m.m10 * m.m21) - (m.m11 * m.m20);
+    var det: flt = (m.m00 * c00) + (m.m01 * c01) + (m.m02 * c02);
+    if (det != det or (det - det) != 0.0 or abs_flt(det) < 0.000000000000001) {
+        report "singular 3x3 matrix";
+    };
+    var inv: flt = 1.0 / det;
+    var c10: flt = (m.m02 * m.m21) - (m.m01 * m.m22);
+    var c11: flt = (m.m00 * m.m22) - (m.m02 * m.m20);
+    var c12: flt = (m.m01 * m.m20) - (m.m00 * m.m21);
+    var c20: flt = (m.m01 * m.m12) - (m.m02 * m.m11);
+    var c21: flt = (m.m02 * m.m10) - (m.m00 * m.m12);
+    var c22: flt = (m.m00 * m.m11) - (m.m01 * m.m10);
+    return {
+        m00 = c00 * inv, m01 = c10 * inv, m02 = c20 * inv,
+        m10 = c01 * inv, m11 = c11 * inv, m12 = c21 * inv,
+        m20 = c02 * inv, m21 = c12 * inv, m22 = c22 * inv,
+    };
+};

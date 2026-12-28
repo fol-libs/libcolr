@@ -1,0 +1,356 @@
+// Unit tests for Sharma 2005 CIEDE2000 reference pairs, universal parser/formatter, named colors, mix, contrast, and distinct.
+
+fun check_sharma(l1: flt, a1: flt, b1: flt, l2: flt, a2: flt, b2: flt, expected: flt): bol = {
+    var d: flt = libcolr::lab_delta_e_ciede2000(
+        libcolr::model::lab_new(l1, a1, b1),
+        libcolr::model::lab_new(l2, a2, b2),
+    );
+    return approx(d, expected, 0.0002);
+};
+
+pro[exp] run_pastel_ops_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Sharma, Wu & Dalal (2005) Table 1 CIEDE2000 golden pairs (26 pairs).
+    var sharma_a: bol = check_sharma(50.0, 2.6772, 0.0 - 79.7751, 50.0, 0.0, 0.0 - 82.7485, 2.0425)
+    and check_sharma(50.0, 3.1571, 0.0 - 77.2803, 50.0, 0.0, 0.0 - 82.7485, 2.8615)
+    and check_sharma(50.0, 2.8361, 0.0 - 74.0200, 50.0, 0.0, 0.0 - 82.7485, 3.4412)
+    and check_sharma(50.0, 0.0 - 1.3802, 0.0 - 84.2814, 50.0, 0.0, 0.0 - 82.7485, 1.0000)
+    and check_sharma(50.0, 0.0 - 1.1848, 0.0 - 84.8006, 50.0, 0.0, 0.0 - 82.7485, 1.0000)
+    and check_sharma(50.0, 0.0 - 0.9009, 0.0 - 85.5211, 50.0, 0.0, 0.0 - 82.7485, 1.0000)
+    and check_sharma(50.0, 0.0, 0.0, 50.0, 0.0 - 1.0, 2.0, 2.3669)
+    and check_sharma(50.0, 0.0 - 1.0, 2.0, 50.0, 0.0, 0.0, 2.3669)
+    and check_sharma(50.0, 2.4900, 0.0 - 0.0010, 50.0, 0.0 - 2.4900, 0.0009, 7.1792)
+    and check_sharma(50.0, 2.4900, 0.0 - 0.0010, 50.0, 0.0 - 2.4900, 0.0010, 7.1792)
+    and check_sharma(50.0, 2.4900, 0.0 - 0.0010, 50.0, 0.0 - 2.4900, 0.0011, 7.2195)
+    and check_sharma(50.0, 2.4900, 0.0 - 0.0010, 50.0, 0.0 - 2.4900, 0.0012, 7.2195)
+    and check_sharma(50.0, 0.0 - 0.0010, 2.4900, 50.0, 0.0009, 0.0 - 2.4900, 4.8045);
+    var sharma_b: bol = check_sharma(50.0, 0.0 - 0.0010, 2.4900, 50.0, 0.0011, 0.0 - 2.4900, 4.7461)
+    and check_sharma(50.0, 2.5000, 0.0, 50.0, 0.0, 0.0 - 2.5000, 4.3065)
+    and check_sharma(50.0, 2.5000, 0.0, 73.0, 25.0, 0.0 - 18.0, 27.1492)
+    and check_sharma(50.0, 2.5000, 0.0, 61.0, 0.0 - 5.0, 29.0, 22.8977)
+    and check_sharma(50.0, 2.5000, 0.0, 56.0, 0.0 - 27.0, 0.0 - 3.0, 31.9030)
+    and check_sharma(50.0, 2.5000, 0.0, 58.0, 24.0, 15.0, 19.4535)
+    and check_sharma(50.0, 2.5000, 0.0, 50.0, 3.1736, 0.5854, 1.0000)
+    and check_sharma(50.0, 2.5000, 0.0, 50.0, 3.2972, 0.0, 1.0000)
+    and check_sharma(50.0, 2.5000, 0.0, 50.0, 1.8634, 0.5757, 1.0000)
+    and check_sharma(50.0, 2.5000, 0.0, 50.0, 3.2592, 0.3350, 1.0000)
+    and check_sharma(60.2574, 0.0 - 34.0099, 36.2677, 60.4626, 0.0 - 34.1751, 39.4387, 1.2644)
+    and check_sharma(63.0109, 0.0 - 31.0961, 0.0 - 5.8663, 62.8187, 0.0 - 29.7946, 0.0 - 4.0864, 1.2630)
+    and check_sharma(61.2901, 3.7196, 0.0 - 5.3901, 61.4292, 2.2480, 0.0 - 4.9620, 1.8731);
+    bad = bad + expect_true("CIEDE2000 26 Sharma (2005) golden pairs within 0.0002", sharma_a and sharma_b);
+
+    // 2. Universal parser coverage.
+    var p_hex3: libcolr::Color = libcolr::parse_color("#f0a") || libcolr::color_default();
+    var p_hex6: libcolr::Color = libcolr::parse_color("#663399") || libcolr::color_default();
+    var p_hex8: libcolr::Color = libcolr::parse_color("#11223380") || libcolr::color_default();
+    var p_hex12: libcolr::Color = libcolr::parse_color("#ffff88880000") || libcolr::color_default();
+    var p_x11: libcolr::Color = libcolr::parse_color("rgb:ff/88/00") || libcolr::color_default();
+    var p_rgb: libcolr::Color = libcolr::parse_color("rgb(255, 136, 0)") || libcolr::color_default();
+    var p_hsl: libcolr::Color = libcolr::parse_color("hsl(120deg 100% 50%)") || libcolr::color_default();
+    var p_oklch: libcolr::Color = libcolr::parse_color("oklch(0.62796 0.25768 29.23)") || libcolr::color_default();
+    var p_p3: libcolr::Color = libcolr::parse_color("color(display-p3 0.5 0.5 0.5)") || libcolr::color_default();
+    var p_name: libcolr::Color = libcolr::parse_color("rebeccapurple") || libcolr::color_default();
+    var p_ansi: libcolr::Color = libcolr::parse_color("\e[38;2;10;20;30m") || libcolr::color_default();
+    var p_op: int = libcolr::parse_opacity_permille("#120c10@800");
+
+    bad = bad + expect_true("parse #f0a -> #ff00aa", libcolr::format_hex(p_hex3) == "#ff00aa");
+    bad = bad + expect_true("parse #663399 == rebeccapurple", libcolr::color_eq([bor]p_hex6, [bor]p_name));
+    bad = bad + expect_true("parse #11223380 alpha == 128", libcolr::math::from_u8(p_hex8.a) == 128);
+    bad = bad + expect_true("parse 12-hex & X11 & rgb() agree", libcolr::color_eq([bor]p_hex12, [bor]p_x11) and libcolr::color_eq([bor]p_x11, [bor]p_rgb));
+    bad = bad + expect_true("parse hsl(120deg 100% 50%) -> #00ff00", libcolr::format_hex(p_hsl) == "#00ff00");
+    bad = bad + expect_true("parse oklch red close to #ff0000", libcolr::math::from_u8(p_oklch.r) >= 250 and libcolr::math::from_u8(p_oklch.g) <= 5);
+    bad = bad + expect_true("parse display-p3 gray",
+        libcolr::math::from_u8(p_p3.r) >= 127 and libcolr::math::from_u8(p_p3.r) <= 128
+        and libcolr::math::from_u8(p_p3.g) >= 127 and libcolr::math::from_u8(p_p3.g) <= 128
+        and libcolr::math::from_u8(p_p3.b) >= 127 and libcolr::math::from_u8(p_p3.b) <= 128);
+    bad = bad + expect_true("parse ANSI SGR 24-bit", libcolr::format_hex(p_ansi) == "#0a141e");
+    bad = bad + expect_true("parse @800 opacity permille", p_op == 800);
+    bad = bad + expect_true("format X11 16-bit reply", libcolr::format_x11_rgb(libcolr::color_rgb(0x12, 0x0c, 0x10)) == "rgb:1212/0c0c/1010");
+
+    // 3. Named colors & nearest lookup.
+    var all_n: vec[libcolr::NamedColor] = libcolr::all_named_colors();
+    bad = bad + expect_true("all 148 CSS4/X11 named colors present", .len(all_n) == 148);
+    var nm: libcolr::NamedMatch = libcolr::nearest_named_color(libcolr::color_rgb(102, 51, 153));
+    bad = bad + expect_true("nearest named color for #663399 is rebeccapurple", nm.name == "rebeccapurple" and nm.delta_e < 0.01);
+
+    // 4. WCAG 2.1 contrast, APCA, CVD, mixing, gradients, and distinct palettes.
+    var white: libcolr::Color = libcolr::color_rgb(255, 255, 255);
+    var black: libcolr::Color = libcolr::color_rgb(0, 0, 0);
+    bad = bad + expect_true("WCAG black vs white == 21.0", approx(libcolr::color_contrast_ratio(white, black), 21.0, 0.01));
+    bad = bad + expect_true("WCAG AAA passes for black on white", libcolr::wcag_aaa(black, white));
+    bad = bad + expect_true("APCA polarity positive for dark-on-light", libcolr::apca_contrast(black, white) > 100.0);
+    bad = bad + expect_true("APCA polarity negative for light-on-dark", libcolr::apca_contrast(white, black) < 0.0 - 100.0);
+
+    var red: libcolr::Color = libcolr::color_rgb(255, 0, 0);
+    var blue: libcolr::Color = libcolr::color_rgb(0, 0, 255);
+    var grad: libcolr::Gradient = libcolr::gradient_linear(red, blue, libcolr::MIX_OKLCH);
+    var stops: vec[libcolr::Color] = libcolr::gradient_sample_n([bor]grad, 5);
+    bad = bad + expect_true("gradient endpoints preserved", .len(stops) == 5 and libcolr::color_eq([bor]stops[0], [bor]red) and libcolr::color_eq([bor]stops[4], [bor]blue));
+
+    var[mut] dopts: libcolr::DistinctOpts = libcolr::distinct_opts_default();
+    dopts.iterations = 400;
+    var pal: vec[libcolr::Color] = libcolr::distinct_colors(6, [bor]dopts);
+    var min_d: flt = libcolr::distinct_min_distance([bor]pal, libcolr::METRIC_CIEDE2000);
+    bad = bad + expect_true("distinct_colors(6) separates perceptually (dE2000 > 18)", .len(pal) == 6 and min_d > 18.0);
+
+    // CSS Color 4 formatters, delta_e family, harmonies, CVD simulation, manipulation, and all 6 random strategies.
+    var c4_p3: str = libcolr::format_css_color4(red, "display-p3") || "";
+    var c4_xyz: str = libcolr::format_css_color4(white, "xyz-d65") || "";
+    bad = bad + expect_true("format_css_color4 emits display-p3 & xyz-d65 and rejects unknown",
+        std::strn::starts_with(c4_p3, "color(display-p3 ") and std::strn::starts_with(c4_xyz, "color(xyz-d65 ")
+        and check(libcolr::format_css_color4(red, "bogus-space")));
+
+    bad = bad + expect_true("all 6 delta_e metrics positive for red vs blue",
+        libcolr::delta_e_cie76(red, blue) > 50.0
+        and libcolr::delta_e_cie94(red, blue, false) > 30.0
+        and libcolr::delta_e_ciede2000(red, blue) > 40.0
+        and libcolr::delta_e_oklab(red, blue) > 0.3
+        and libcolr::delta_e_hyab(red, blue) > 50.0
+        and libcolr::delta_e_cmc(red, blue, 2.0, 1.0) > 30.0);
+
+    var h_comp: vec[libcolr::Color] = libcolr::harmony_complementary(red);
+    var h_tri: vec[libcolr::Color] = libcolr::harmony_triadic(red);
+    var h_tet: vec[libcolr::Color] = libcolr::harmony_tetradic(red);
+    var h_mono: vec[libcolr::Color] = libcolr::harmony_monochromatic(red, 5);
+    bad = bad + expect_true("harmonies produce expected counts",
+        .len(h_comp) == 2 and .len(h_tri) == 3 and .len(h_tet) == 4 and .len(h_mono) == 5);
+
+    var cvd_p: libcolr::Color = libcolr::simulate_cvd(red, libcolr::CVD_PROTANOPIA, 1.0);
+    var cvd_d: libcolr::Color = libcolr::simulate_cvd(red, libcolr::CVD_DEUTERANOPIA, 1.0);
+    var cvd_t: libcolr::Color = libcolr::simulate_cvd(blue, libcolr::CVD_TRITANOPIA, 1.0);
+    var cvd_a: libcolr::Color = libcolr::simulate_cvd(red, libcolr::CVD_ACHROMATOPSIA, 1.0);
+    bad = bad + expect_true("all 4 CVD simulations transform colors cleanly",
+        libcolr::math::from_u8(cvd_p.r) < 200 and libcolr::math::from_u8(cvd_d.g) > 50
+        and libcolr::math::from_u8(cvd_t.g) > 20
+        and cvd_a.r == cvd_a.g and cvd_a.g == cvd_a.b);
+
+    var lit: libcolr::Color = red.lighten(0.2);
+    var drk: libcolr::Color = red.darken(0.2);
+    var inv_b: libcolr::Color = black.invert();
+    var txt_on_dark: libcolr::Color = libcolr::color_text_color(black);
+    var txt_on_light: libcolr::Color = libcolr::color_text_color(white);
+    bad = bad + expect_true("color manipulation & readable text_color",
+        libcolr::color_luminance(lit) > libcolr::color_luminance(red)
+        and libcolr::color_luminance(drk) < libcolr::color_luminance(red)
+        and libcolr::color_eq([bor]inv_b, [bor]white)
+        and libcolr::color_eq([bor]txt_on_dark, [bor]white)
+        and libcolr::color_eq([bor]txt_on_light, [bor]black));
+
+    var r0: libcolr::DrawColor = libcolr::random_color(std::rand::seeded(7), libcolr::RAND_VIVID);
+    var r1: libcolr::DrawColor = libcolr::random_color(r0.rng, libcolr::RAND_RGB);
+    var r2: libcolr::DrawColor = libcolr::random_color(r1.rng, libcolr::RAND_GRAY);
+    var r3: libcolr::DrawColor = libcolr::random_color(r2.rng, libcolr::RAND_LCH_HUE);
+    var r4: libcolr::DrawColor = libcolr::random_color(r3.rng, libcolr::RAND_OKLCH_HUE);
+    var r5: libcolr::DrawColor = libcolr::random_color(r4.rng, libcolr::RAND_PASTEL);
+    bad = bad + expect_true("all 6 random color strategies produce valid RGB",
+        r0.color.kind == libcolr::KIND_RGB and r1.color.kind == libcolr::KIND_RGB
+        and r2.color.r == r2.color.g and r2.color.g == r2.color.b
+        and r3.color.kind == libcolr::KIND_RGB and r4.color.kind == libcolr::KIND_RGB
+        and r5.color.kind == libcolr::KIND_RGB);
+
+    // Edge cases: KIND_INDEX interop, polar hue & alpha mixing, unsorted gradients, parser rigor, APCA alpha, distinct fixed.
+    var idx_white: libcolr::Color = libcolr::color_index(15);
+    var idx_red_baked: libcolr::Color = libcolr::color_index(1).with_tone(64).bake_tone();
+    bad = bad + expect_true("KIND_INDEX resolves via xterm256 in format, luminance, and bake_tone",
+        libcolr::format_hex(idx_white) == "#ffffff"
+        and libcolr::color_luminance(idx_white) > 0.99
+        and idx_red_baked.kind == libcolr::KIND_RGB and libcolr::math::from_u8(idx_red_baked.r) > 150);
+
+    var blue_white_oklch: libcolr::Color = libcolr::color_mix_in(blue, white, 0.5, libcolr::MIX_OKLCH, libcolr::channel::HUE_SHORTER);
+    bad = bad + expect_true("powerless hue: blue+white in OKLCH stays blue (b > r)",
+        libcolr::math::from_u8(blue_white_oklch.b) > libcolr::math::from_u8(blue_white_oklch.r) + 40);
+
+    var red_trans: libcolr::Color = libcolr::color_mix_in(libcolr::color_rgba(255, 0, 0, 255), libcolr::color_rgba(0, 0, 0, 0), 0.5, libcolr::MIX_SRGB, libcolr::channel::HUE_SHORTER);
+    bad = bad + expect_true("premultiplied alpha mixing keeps pure red at 50% alpha",
+        libcolr::math::from_u8(red_trans.r) == 255 and libcolr::math::from_u8(red_trans.a) >= 127 and libcolr::math::from_u8(red_trans.a) <= 128);
+
+    var hue_a: libcolr::Color = libcolr::color_rgba(255, 0, 0, 64);
+    var hue_b: libcolr::Color = libcolr::color_rgba(0, 255, 0, 255);
+    var hue_hsl: libcolr::Color = libcolr::color_mix_in(hue_a, hue_b, 0.5, libcolr::MIX_HSL, libcolr::channel::HUE_SHORTER);
+    var hue_trans: libcolr::Color = libcolr::color_mix_in(libcolr::color_rgba(255, 0, 0, 255), libcolr::color_rgba(0, 255, 0, 0), 0.5, libcolr::MIX_HSL, libcolr::channel::HUE_SHORTER);
+    bad = bad + expect_true("polar hue uses raw t when both opaque/translucent and ignores alpha==0 hue",
+        approx(hue_hsl.to_hsl().h, 60.0, 4.0)
+        and libcolr::math::from_u8(hue_trans.r) == 255 and libcolr::math::from_u8(hue_trans.g) == 0);
+
+    var unsorted_stops: vec[libcolr::GradientStop] = {
+        { pos = 1.0, color = blue },
+        { pos = 0.0, color = red },
+    };
+    var g_sorted: libcolr::Gradient = libcolr::gradient_new([mov]unsorted_stops, libcolr::MIX_SRGB, libcolr::channel::HUE_SHORTER);
+    var g_longer: libcolr::Gradient = libcolr::gradient_new(
+        { { pos = 0.0, color = red }, { pos = 1.0, color = blue } },
+        libcolr::MIX_OKLCH,
+        libcolr::channel::HUE_LONGER,
+    );
+    bad = bad + expect_true("gradient_new sorts stops & css_linear_gradient emits hue mode",
+        libcolr::color_eq([bor]libcolr::gradient_sample([bor]g_sorted, 0.0), [bor]red)
+        and libcolr::color_eq([bor]libcolr::gradient_sample([bor]g_sorted, 1.0), [bor]blue)
+        and std::strn::starts_with(libcolr::css_linear_gradient([bor]g_sorted, 90.0), "linear-gradient(90.0deg in srgb")
+        and std::strn::contains(libcolr::css_linear_gradient([bor]g_longer, 90.0), "in oklch longer hue"));
+
+    var semi_tint: libcolr::Color = libcolr::color_rgba(100, 100, 200, 80).tint(0.5);
+    var zero_tint: libcolr::Color = libcolr::color_rgba(100, 100, 200, 0).tint(0.5);
+    var zero_shade: libcolr::Color = libcolr::color_rgba(100, 100, 200, 0).shade(0.5);
+    bad = bad + expect_true("tint/shade preserve alpha and mix color even when a=0",
+        libcolr::math::from_u8(semi_tint.a) == 80 and libcolr::math::from_u8(zero_tint.a) == 0
+        and libcolr::math::from_u8(zero_tint.r) > 150 and libcolr::math::from_u8(zero_shade.b) < 120);
+
+    var apca_zero: flt = libcolr::apca_contrast(libcolr::color_rgba(0, 0, 0, 0), white);
+    var apca_20: flt = libcolr::apca_contrast(libcolr::color_rgba(0, 0, 0, 51), white);
+    bad = bad + expect_true("APCA composites fg alpha over bg",
+        approx(apca_zero, 0.0, 0.001) and apca_20 > 0.0 and apca_20 < 40.0);
+
+    var[mut] dup_opts: libcolr::DistinctOpts = libcolr::distinct_opts_default();
+    dup_opts.fixed = { red, red };
+    dup_opts.iterations = 300;
+    var dup_pal: vec[libcolr::Color] = libcolr::distinct_colors(5, [bor]dup_opts);
+    bad = bad + expect_true("distinct_colors optimizes movable colors even with duplicate fixed colors",
+        .len(dup_pal) == 5
+        and libcolr::delta_e_ciede2000(dup_pal[2], dup_pal[3]) > 15.0
+        and libcolr::delta_e_ciede2000(dup_pal[3], dup_pal[4]) > 15.0);
+
+    var p_neg_ok: libcolr::Color = libcolr::parse_color("oklab(0.6 -0.1 -0.1)") || libcolr::color_default();
+    var p_trans: libcolr::Color = libcolr::parse_color("transparent") || libcolr::color_default();
+    var p_sgr_std: libcolr::Color = libcolr::parse_color("\e[91:145:1m") || libcolr::color_default();
+    var p_sgr_cs: libcolr::Color = libcolr::parse_color("\e[1;38:2:0:10:20:30m") || libcolr::color_default();
+    var p_sgr_256b: libcolr::Color = libcolr::parse_color("\e[38;5;196;1m") || libcolr::color_default();
+    var p_sgr_59: libcolr::Color = libcolr::parse_color("\e[59m") || libcolr::color_rgb(1, 2, 3);
+    var p_sgr_rgbt: libcolr::Color = libcolr::parse_color("\e[38:2::10:20:30:145:1m") || libcolr::color_default();
+    bad = bad + expect_true("parser handles negative oklab, transparent, standard/toned/cs/59/rgb-tone ANSI SGR",
+        p_neg_ok.kind == libcolr::KIND_RGB
+        and libcolr::math::from_u8(p_trans.a) == 0
+        and p_sgr_std.kind == libcolr::KIND_INDEX and libcolr::math::from_u8(p_sgr_std.r) == 9 and libcolr::math::from_u16(p_sgr_std.tone) == 146
+        and libcolr::format_hex(p_sgr_cs) == "#0a141e"
+        and p_sgr_256b.kind == libcolr::KIND_INDEX and libcolr::math::from_u8(p_sgr_256b.r) == 196 and libcolr::math::from_u16(p_sgr_256b.tone) == 0
+        and p_sgr_59.kind == libcolr::KIND_DEFAULT
+        and libcolr::format_hex(p_sgr_rgbt) == "#0a141e" and libcolr::math::from_u16(p_sgr_rgbt.tone) == 146);
+
+    bad = bad + expect_true("parser rejects mixed comma/slash, missing channel, space-alpha, @none, nonedeg, non-finite, bad SGR",
+        check(libcolr::parse_color("rgb(255, 0, 0) junk"))
+        and check(libcolr::parse_color("rgb(255deg, 0, 0)"))
+        and check(libcolr::parse_color("rgb(255, 0, 0 / 0.5)"))
+        and check(libcolr::parse_color("rgb(255 0 / 50)"))
+        and check(libcolr::parse_color("rgb(255 0 0 0.5)"))
+        and check(libcolr::parse_color("rgb (255, 0, 0)"))
+        and check(libcolr::parse_color("#ff0000@garbage"))
+        and check(libcolr::parse_color("#ff0000@none"))
+        and check(libcolr::parse_color("hsl(nonedeg 50% 50%)"))
+        and check(libcolr::parse_color("rgb(nan, 0, 0)"))
+        and check(libcolr::parse_color("rgb(inf, 0, 0)"))
+        and check(libcolr::parse_color("\e[31;1H"))
+        and check(libcolr::parse_color("\e[31mhello\e[0m"))
+        and check(libcolr::parse_color("\e[38;2;31;32m"))
+        and check(libcolr::parse_color("\e[31:999m"))
+        and libcolr::parse_opacity_permille("#ff0000@50%") == 500
+        and libcolr::parse_u24("300") < 0
+        and libcolr::parse_u24("red@50") < 0);
+
+    var cmyk_s: str = libcolr::format_css_cmyk(libcolr::color_rgba(255, 0, 85, 128));
+    var cmyk_rt: libcolr::Color = libcolr::parse_color(cmyk_s) || libcolr::color_default();
+    bad = bad + expect_true("format_css_cmyk round-trips & KIND_DEFAULT ANSI format emits 39m/49m",
+        cmyk_rt.kind == libcolr::KIND_RGB and libcolr::math::from_u8(cmyk_rt.a) == 128
+        and libcolr::format_ansi_fg_truecolor(libcolr::color_default()) == "\e[39m"
+        and libcolr::format_ansi_bg_truecolor(libcolr::color_default()) == "\e[49m"
+        and libcolr::format_ansi_fg_256(libcolr::color_default()) == "\e[39m"
+        and libcolr::format_ansi_bg_256(libcolr::color_default()) == "\e[49m");
+
+    var tok_css: libcolr::ColorTok = libcolr::parse_color_token("rgb(255 0 0 / 50%)/145");
+    var tok_hex_c: libcolr::ColorTok = libcolr::parse_color_token("c00000");
+    var tok_hex_0: libcolr::ColorTok = libcolr::parse_color_token("000100/128");
+    var tok_p3d: libcolr::ColorTok = libcolr::parse_color_token("color(display-p3 1 0 0)+10");
+    var tok_x11t: libcolr::ColorTok = libcolr::parse_color_token("rgb:ff/88/00/145:oklch");
+    bad = bad + expect_true("parse_color_token handles c00000, 000100/128, color(...)+10, and X11/tone",
+        tok_css.kind == libcolr::COL_TOK_RGB and tok_css.tone == 146
+        and tok_hex_c.kind == libcolr::COL_TOK_RGB and tok_hex_c.rgb == 0xc00000
+        and tok_hex_0.kind == libcolr::COL_TOK_RGB and tok_hex_0.rgb == 0x000100 and tok_hex_0.tone == 129
+        and tok_p3d.kind == libcolr::COL_TOK_RGB and tok_p3d.delta == 10
+        and tok_x11t.kind == libcolr::COL_TOK_RGB and tok_x11t.tone == 146 and tok_x11t.tone_mode == libcolr::WIRE_TONE_OKLCH
+        and libcolr::format_color_tok([bor]libcolr::parse_color_token("300")) == "");
+
+    var ok_min: flt = libcolr::distinct_min_distance([bor]pal, libcolr::METRIC_OKLAB);
+    bad = bad + expect_true("distinct_min_distance(METRIC_OKLAB) uses 0..1 scale", ok_min > 0.05 and ok_min <= 1.2);
+
+    var oklrab_s: str = libcolr::format_oklrab(libcolr::color_rgba(200, 80, 40, 128));
+    var oklrch_s: str = libcolr::format_oklrch(libcolr::color_rgba(200, 80, 40, 128));
+    var oklrab_rt: libcolr::Color = libcolr::parse_color(oklrab_s) || libcolr::color_default();
+    var oklrch_rt: libcolr::Color = libcolr::parse_color(oklrch_s) || libcolr::color_default();
+    var hwb_norm: libcolr::Color = libcolr::parse_color("hwb(0 200% 100%)") || libcolr::color_default();
+    var sgr_over: libcolr::Color = libcolr::parse_color("\e[31;32m") || libcolr::color_default();
+    var sgr_rst: libcolr::Color = libcolr::parse_color("\e[38;5;196;39m") || libcolr::color_rgb(1, 2, 3);
+    var sgr_short: libcolr::Color = libcolr::parse_color("\e[38:2:255:0:0:145m") || libcolr::color_default();
+    var sgr_ft: str = libcolr::format_ansi_fg_truecolor(libcolr::color_rgb(10, 20, 30).with_tone_mode(145, libcolr::TONE_MODE_OKLCH));
+    var sgr_ft_rt: libcolr::Color = libcolr::parse_color(sgr_ft) || libcolr::color_default();
+    bad = bad + expect_true("oklrab/oklrch round-trip, HWB norm, SGR override/short-tone/format round-trip, and u32",
+        oklrab_rt.kind == libcolr::KIND_RGB and libcolr::math::from_u8(oklrab_rt.a) == 128
+        and oklrch_rt.kind == libcolr::KIND_RGB and libcolr::math::from_u8(oklrch_rt.a) == 128
+        and libcolr::math::from_u8(hwb_norm.r) >= 169 and libcolr::math::from_u8(hwb_norm.r) <= 171
+        and sgr_over.kind == libcolr::KIND_INDEX and libcolr::math::from_u8(sgr_over.r) == 2
+        and sgr_rst.kind == libcolr::KIND_DEFAULT
+        and libcolr::format_hex(sgr_short) == "#ff0000" and libcolr::math::from_u16(sgr_short.tone) == 146
+        and libcolr::format_hex(sgr_ft_rt) == "#0a141e" and libcolr::math::from_u16(sgr_ft_rt.tone) == 146
+        and libcolr::color_to_u32(libcolr::color_from_u32(0x11223344)) == 0x11223344);
+
+    bad = bad + expect_true("strict CSS Color 4 grammar, SGR param validation, and opacity permille bounds",
+        check(libcolr::parse_color("rgb(none, 0, 0)"))
+        and check(libcolr::parse_color("rgb(255, 50%, 0)"))
+        and check(libcolr::parse_color("hsl(120, 100, 50)"))
+        and check(libcolr::parse_color("oklab(0.6, 0.1, -0.1)"))
+        and check(libcolr::parse_color("hsl(120   deg 50% 50%)"))
+        and check(libcolr::parse_color("\e[:::;31m"))
+        and check(libcolr::parse_color("\e[31;38;99m"))
+        and libcolr::parse_opacity_permille("#ff0000@50 %") < 0
+        and libcolr::parse_opacity_permille("#ff0000@-0") < 0
+        and libcolr::parse_opacity_permille("#ff0000@-0.0") < 0
+        and libcolr::parse_opacity_permille("#ff0000@0.5") == 500
+        and libcolr::parse_opacity_permille("#ff0000@1.5") == 1000
+        and libcolr::parse_opacity_permille("#ff0000@500") == 500
+        and libcolr::parse_opacity_permille("#ff0000@100000000000000000000%") == 1000);
+
+    var sgr_empty: libcolr::Color = libcolr::parse_color("\e[m") || libcolr::color_rgb(1, 2, 3);
+    var sgr_semi_cs: libcolr::Color = libcolr::parse_color("\e[38;2;;10;20;30m") || libcolr::color_default();
+    var sgr_r0_tm: libcolr::Color = libcolr::parse_color("\e[38:2:0:10:20:145:1m") || libcolr::color_default();
+    var sgr_cs0_t: libcolr::Color = libcolr::parse_color("\e[38:2:0:10:20:30:145m") || libcolr::color_default();
+    bad = bad + expect_true("SGR empty reset, semicolon ITU cs, R=0 tone+mode vs cs=0 tone, and is_plain_idx_digits",
+        sgr_empty.kind == libcolr::KIND_DEFAULT
+        and libcolr::format_hex(sgr_semi_cs) == "#0a141e"
+        and libcolr::format_hex(sgr_r0_tm) == "#000a14" and libcolr::math::from_u16(sgr_r0_tm.tone) == 146
+        and libcolr::format_hex(sgr_cs0_t) == "#0a141e" and libcolr::math::from_u16(sgr_cs0_t.tone) == 146
+        and libcolr::is_plain_idx_digits("42") and not libcolr::is_plain_idx_digits("abc"));
+
+    var sgr_lead0: libcolr::Color = libcolr::parse_color("\e[00000000031m") || libcolr::color_default();
+    var ff_rgb: libcolr::Color = libcolr::parse_color("rgb(100%" + std::strn::from_byte(12) + " 0% 0%)") || libcolr::color_default();
+    var vt_bad: str = "rgb(50" + std::strn::from_byte(11) + "%, 0%, 0%)";
+    var ff_op_bad: str = "#ff0000@50" + std::strn::from_byte(12) + "%";
+    var[mut] nan_dopts: libcolr::DistinctOpts = libcolr::distinct_opts_default();
+    nan_dopts.min_lightness = 0.2;
+    nan_dopts.max_lightness = 0.0 / 0.0;
+    nan_dopts.iterations = 50;
+    var nan_dpal: vec[libcolr::Color] = libcolr::distinct_colors(3, [bor]nan_dopts);
+    var m_lin: libcolr::Color = libcolr::color_mix_in(red, blue, 0.5, libcolr::MIX_LINEAR_RGB, libcolr::channel::HUE_SHORTER);
+    var m_lab: libcolr::Color = libcolr::color_mix_in(red, blue, 0.5, libcolr::MIX_LAB, libcolr::channel::HUE_SHORTER);
+    var m_lch: libcolr::Color = libcolr::color_mix_in(red, blue, 0.5, libcolr::MIX_LCHAB, libcolr::channel::HUE_LONGER);
+    var h_ana: vec[libcolr::Color] = libcolr::harmony_analogous(red, 30.0);
+    var h_sq: vec[libcolr::Color] = libcolr::harmony_square(red);
+    var h_spl: vec[libcolr::Color] = libcolr::harmony_split_complementary(red, 30.0);
+    var h_okc: vec[libcolr::Color] = libcolr::harmony_oklch_complementary(red);
+    var h_okt: vec[libcolr::Color] = libcolr::harmony_oklch_triadic(red);
+    var bc_cands: vec[libcolr::Color] = { libcolr::color_rgb(30, 30, 30), white };
+    var bc_best: libcolr::Color = libcolr::color_best_contrast(black, [bor]bc_cands);
+    bad = bad + expect_true("R5 leading-zero uint, CSS \\f/\\v whitespace, distinct NaN bounds, mix spaces, harmonies, best_contrast",
+        libcolr::parse_uint_strict("0000000001") == 1
+        and libcolr::parse_uint_strict("1000000000") < 0
+        and sgr_lead0.kind == libcolr::KIND_INDEX and libcolr::math::from_u8(sgr_lead0.r) == 1
+        and libcolr::format_hex(ff_rgb) == "#ff0000"
+        and check(libcolr::parse_color(vt_bad))
+        and libcolr::parse_opacity_permille(ff_op_bad) < 0
+        and .len(nan_dpal) == 3 and (libcolr::color_luminance(nan_dpal[0]) + libcolr::color_luminance(nan_dpal[1]) + libcolr::color_luminance(nan_dpal[2])) > 0.1
+        and approx(libcolr::channel::interp_hue(350.0, 10.0, 0.5, libcolr::channel::HUE_LONGER), 180.0, 0.1)
+        and approx(libcolr::channel::interp_hue(350.0, 10.0, 0.5, libcolr::channel::HUE_INCREASING), 0.0, 0.1)
+        and approx(libcolr::channel::interp_hue(10.0, 350.0, 0.5, libcolr::channel::HUE_DECREASING), 0.0, 0.1)
+        and m_lin.kind == libcolr::KIND_RGB and m_lab.kind == libcolr::KIND_RGB and m_lch.kind == libcolr::KIND_RGB
+        and .len(h_ana) == 3 and .len(h_sq) == 4 and .len(h_spl) == 3 and .len(h_okc) == 2 and .len(h_okt) == 3
+        and libcolr::color_eq([bor]bc_best, [bor]white));
+
+    return bad;
+};

@@ -1,0 +1,345 @@
+// Perceptual color difference metrics: CIE76, CIE94, CIEDE2000 (Sharma 2005), OKLab, HyAB, CMC.
+
+fun[exp] lab_delta_e_cie76(a: model::Lab, b: model::Lab): flt = {
+    var dl: flt = a.l - b.l;
+    var da: flt = a.a - b.a;
+    var db: flt = a.b - b.b;
+    if (dl != dl or da != da or db != db) { return 0.0 / 0.0; };
+    return math::hypot2(math::hypot2(dl, da), db);
+};
+
+fun scaled_diff_div(x: flt, y: flt, denom: flt): flt = {
+    var d: flt = x - y;
+    if ((d - d) != 0.0 and (x - x) == 0.0 and (y - y) == 0.0) {
+        return ((x * 0.5) - (y * 0.5)) / (0.5 * denom);
+    };
+    return d / denom;
+};
+
+fun scaled_diff_div2(x: flt, y: flt, d1: flt, d2: flt): flt = {
+    var p: flt = d1 * d2;
+    if ((d1 - d1) == 0.0 and (d2 - d2) == 0.0 and d1 != 0.0 and d2 != 0.0) {
+        var ad1: flt = math::abs_flt(d1);
+        var ad2: flt = math::abs_flt(d2);
+        if ((p - p) != 0.0) {
+            if (ad1 >= ad2) {
+                return scaled_diff_div(x, y, d1) / d2;
+            };
+            return scaled_diff_div(x, y, d2) / d1;
+        };
+        var q_chk: flt = 1000000.0 / p;
+        if ((q_chk - q_chk) != 0.0) {
+            var small: flt = 0.00000000000000000001;
+            if (math::abs_flt(x - y) < small) {
+                if (ad1 <= ad2) {
+                    return scaled_diff_div(x, y, d1) / d2;
+                };
+                return scaled_diff_div(x, y, d2) / d1;
+            };
+            if (ad1 >= ad2) {
+                return scaled_diff_div(x, y, d1) / d2;
+            };
+            return scaled_diff_div(x, y, d2) / d1;
+        };
+    };
+    return scaled_diff_div(x, y, p);
+};
+
+fun scaled_ciede_hue_term(sin_h: flt, dh_over_sh: flt, ekh: flt): flt = {
+    var small: flt = 0.00000000000000000001;
+    if (math::abs_flt(sin_h) < small and ekh < 1.0) {
+        return (sin_h / ekh) * dh_over_sh;
+    };
+    if (dh_over_sh < small and ekh < 1.0) {
+        return sin_h * (dh_over_sh / ekh);
+    };
+    return (sin_h * dh_over_sh) / ekh;
+};
+
+fun scaled_hue_term(a1: flt, b1: flt, c1: flt, a2: flt, b2: flt, c2: flt, denom: flt): flt = {
+    if (c1 != c1 or c2 != c2 or denom != denom) { return 0.0 / 0.0; };
+    if (c1 <= 0.0 or c2 <= 0.0 or (c1 - c1) != 0.0 or (c2 - c2) != 0.0) { return 0.0; };
+    var u_dist: flt = math::hypot2((a1 / c1) - (a2 / c2), (b1 / c1) - (b2 / c2));
+    if (u_dist == 0.0) { return 0.0; };
+    var c_hi: flt = math::max_flt(c1, c2);
+    var c_lo: flt = math::min_flt(c1, c2);
+    var r_lo: flt = .sqrt(c_lo);
+    var r_hi_d: flt = .sqrt(c_hi) / denom;
+    if (r_lo > 1.0 and u_dist <= 1.0) {
+        return (r_lo * u_dist) * r_hi_d;
+    };
+    return (r_lo * r_hi_d) * u_dist;
+};
+
+fun[exp] lab_delta_e_cie94(a: model::Lab, b: model::Lab, textiles: bol): flt = {
+    var[mut] kl: flt = 1.0;
+    var[mut] k1: flt = 0.045;
+    var[mut] k2: flt = 0.015;
+    if (textiles) {
+        kl = 2.0;
+        k1 = 0.048;
+        k2 = 0.014;
+    };
+    var[mut] a1: flt = a.a;
+    var[mut] b1: flt = a.b;
+    var[mut] a2: flt = b.a;
+    var[mut] b2: flt = b.b;
+    if (a.l != a.l or a1 != a1 or b1 != b1 or b.l != b.l or a2 != a2 or b2 != b2) { return 0.0 / 0.0; };
+    var[mut] ab_s: flt = 1.0;
+    var[mut] c1: flt = math::hypot2(a1, b1);
+    var[mut] c2: flt = math::hypot2(a2, b2);
+    var ab1_fin: bol = (a1 - a1) == 0.0 and (b1 - b1) == 0.0;
+    var ab2_fin: bol = (a2 - a2) == 0.0 and (b2 - b2) == 0.0;
+    if ((ab1_fin and (c1 - c1) != 0.0) or (ab2_fin and (c2 - c2) != 0.0)) {
+        ab_s = 0.5;
+        a1 = a1 * 0.5;
+        b1 = b1 * 0.5;
+        a2 = a2 * 0.5;
+        b2 = b2 * 0.5;
+        c1 = math::hypot2(a1, b1);
+        c2 = math::hypot2(a2, b2);
+    };
+    var dc: flt = c1 - c2;
+    var sc: flt = ab_s + (k1 * c1);
+    var sh: flt = ab_s + (k2 * c1);
+    var t1: flt = scaled_diff_div(a.l, b.l, kl);
+    var t2: flt = dc / sc;
+    var t3: flt = scaled_hue_term(a1, b1, c1, a2, b2, c2, sh);
+    if (t1 != t1 or t2 != t2 or t3 != t3) { return 0.0 / 0.0; };
+    return math::hypot2(math::hypot2(t1, t2), t3);
+};
+
+// Exact CIEDE2000 formula per Sharma, Wu & Dalal (2005).
+fun[exp] lab_delta_e_ciede2000_k(a: model::Lab, b: model::Lab, kl: flt, kc: flt, kh: flt): flt = {
+    var[mut] a1: flt = a.a;
+    var[mut] b1: flt = a.b;
+    var[mut] a2: flt = b.a;
+    var[mut] b2: flt = b.b;
+    if (a.l != a.l or a1 != a1 or b1 != b1 or b.l != b.l or a2 != a2 or b2 != b2) { return 0.0 / 0.0; };
+    var[mut] ab_s: flt = 1.0;
+    var[mut] c1: flt = math::hypot2(a1, b1);
+    var[mut] c2: flt = math::hypot2(a2, b2);
+    var ab1_fin: bol = (a1 - a1) == 0.0 and (b1 - b1) == 0.0;
+    var ab2_fin: bol = (a2 - a2) == 0.0 and (b2 - b2) == 0.0;
+    if ((ab1_fin and (c1 - c1) != 0.0) or (ab2_fin and (c2 - c2) != 0.0)) {
+        ab_s = 0.5;
+        a1 = a1 * 0.5;
+        b1 = b1 * 0.5;
+        a2 = a2 * 0.5;
+        b2 = b2 * 0.5;
+        c1 = math::hypot2(a1, b1);
+        c2 = math::hypot2(a2, b2);
+    };
+    var c_bar: flt = (c1 * 0.5) + (c2 * 0.5);
+    var pow25_7: flt = 6103515625.0;
+    var[mut] g: flt = 0.0;
+    if (ab_s == 1.0 and c_bar < 10000000000.0) {
+        var c_bar7: flt = math::pow_pos(c_bar, 7.0);
+        g = 0.5 * (1.0 - .sqrt(c_bar7 / (c_bar7 + pow25_7)));
+    };
+
+    var a1p: flt = (1.0 + g) * a1;
+    var a2p: flt = (1.0 + g) * a2;
+    var c1p: flt = math::hypot2(a1p, b1);
+    var c2p: flt = math::hypot2(a2p, b2);
+    var c_eps: flt = 0.000000000001 * ab_s;
+
+    var[mut] h1p: flt = 0.0;
+    if (c1p > c_eps) {
+        h1p = math::wrap_deg(math::rad_to_deg(.atan2(b1, a1p)));
+    };
+    var[mut] h2p: flt = 0.0;
+    if (c2p > c_eps) {
+        h2p = math::wrap_deg(math::rad_to_deg(.atan2(b2, a2p)));
+    };
+
+    var dcp: flt = c2p - c1p;
+
+    var[mut] dhp: flt = 0.0;
+    var both_chroma: bol = c1p > c_eps and c2p > c_eps;
+    if (both_chroma) {
+        var diff: flt = h2p - h1p;
+        if (math::abs_flt(diff) <= 180.0) {
+            dhp = diff;
+        } else if (diff > 180.0) {
+            dhp = diff - 360.0;
+        } else {
+            dhp = diff + 360.0;
+        };
+    };
+
+    var lp_bar: flt = (a.l * 0.5) + (b.l * 0.5);
+    var cp_bar: flt = (c1p * 0.5) + (c2p * 0.5);
+
+    var[mut] hp_bar: flt = h1p + h2p;
+    if (both_chroma) {
+        if (math::abs_flt(h1p - h2p) <= 180.0) {
+            hp_bar = (h1p + h2p) * 0.5;
+        } else if ((h1p + h2p) < 360.0) {
+            hp_bar = (h1p + h2p + 360.0) * 0.5;
+        } else {
+            hp_bar = (h1p + h2p - 360.0) * 0.5;
+        };
+    };
+
+    var t: flt = 1.0
+    - (0.17 * .cos(math::deg_to_rad(hp_bar - 30.0)))
+    + (0.24 * .cos(math::deg_to_rad(2.0 * hp_bar)))
+    + (0.32 * .cos(math::deg_to_rad((3.0 * hp_bar) + 6.0)))
+    - (0.20 * .cos(math::deg_to_rad((4.0 * hp_bar) - 63.0)));
+
+    var dt_u: flt = (hp_bar - 275.0) / 25.0;
+    var dtheta: flt = 30.0 * .exp(0.0 - (dt_u * dt_u));
+    var[mut] rc: flt = 2.0;
+    if (ab_s == 1.0 and cp_bar < 10000000000.0) {
+        var cp_bar7: flt = math::pow_pos(cp_bar, 7.0);
+        rc = 2.0 * .sqrt(cp_bar7 / (cp_bar7 + pow25_7));
+    };
+
+    var lp_dist: flt = math::abs_flt(lp_bar - 50.0);
+    var[mut] sl: flt = lp_dist;
+    if ((lp_dist - lp_dist) == 0.0) {
+        sl = 1.0 + (0.015 * lp_dist * (lp_dist / math::hypot2(lp_dist, .sqrt(20.0))));
+    };
+    var sc: flt = ab_s + (0.045 * cp_bar);
+    var sh: flt = ab_s + (0.015 * cp_bar * t);
+    var rt: flt = (0.0 - .sin(math::deg_to_rad(2.0 * dtheta))) * rc;
+
+    var[mut] ekl: flt = kl;
+    var[mut] ekc: flt = kc;
+    var[mut] ekh: flt = kh;
+    if (ekl != ekl or (ekl - ekl) != 0.0 or ekl <= 0.0) { ekl = 1.0; };
+    if (ekc != ekc or (ekc - ekc) != 0.0 or ekc <= 0.0) { ekc = 1.0; };
+    if (ekh != ekh or (ekh - ekh) != 0.0 or ekh <= 0.0) { ekh = 1.0; };
+    var term_l: flt = scaled_diff_div2(b.l, a.l, ekl, sl);
+    var term_c: flt = (dcp / sc) / ekc;
+    var[mut] sin_h: flt = 0.0;
+    var[mut] dh_over_sh: flt = 0.0;
+    var[mut] term_h: flt = 0.0;
+    if (both_chroma and dhp != 0.0) {
+        var c_hi: flt = math::max_flt(c1p, c2p);
+        var c_lo: flt = math::min_flt(c1p, c2p);
+        sin_h = 2.0 * .sin(math::deg_to_rad(dhp * 0.5));
+        dh_over_sh = .sqrt(c_lo) * (.sqrt(c_hi) / sh);
+        term_h = scaled_ciede_hue_term(sin_h, dh_over_sh, ekh);
+    };
+    if (term_l != term_l or term_c != term_c or term_h != term_h) { return 0.0 / 0.0; };
+    var ms: flt = math::max_flt(math::abs_flt(term_l), math::max_flt(math::abs_flt(term_c), math::abs_flt(term_h)));
+    if (ms == 0.0) { return 0.0; };
+    if ((ms - ms) != 0.0) {
+        if (rt < 0.0 and (term_l - term_l) == 0.0) {
+            var tl2: flt = term_l * 0.5;
+            var[mut] tc2: flt = term_c * 0.5;
+            if ((term_c - term_c) != 0.0) { tc2 = (dcp / sc) / (ekc * 2.0); };
+            var[mut] th2: flt = term_h * 0.5;
+            if ((term_h - term_h) != 0.0 and both_chroma and dhp != 0.0) {
+                th2 = scaled_ciede_hue_term(sin_h, dh_over_sh, ekh * 2.0);
+            };
+            if (tl2 == tl2 and tc2 == tc2 and th2 == th2) {
+                var ms2: flt = math::max_flt(math::abs_flt(tl2), math::max_flt(math::abs_flt(tc2), math::abs_flt(th2)));
+                if ((ms2 - ms2) == 0.0 and ms2 > 0.0) {
+                    var ul2: flt = tl2 / ms2;
+                    var uc2: flt = tc2 / ms2;
+                    var uh2: flt = th2 / ms2;
+                    return ms2 * (2.0 * .sqrt(math::max_flt(0.0, (ul2 * ul2) + (uc2 * uc2) + (uh2 * uh2) + (rt * uc2 * uh2))));
+                };
+            };
+        };
+        return ms;
+    };
+    var ul: flt = term_l / ms;
+    var uc: flt = term_c / ms;
+    var uh: flt = term_h / ms;
+    return ms * .sqrt(math::max_flt(0.0, (ul * ul) + (uc * uc) + (uh * uh) + (rt * uc * uh)));
+};
+
+fun[exp] lab_delta_e_ciede2000(a: model::Lab, b: model::Lab): flt = {
+    return lab_delta_e_ciede2000_k(a, b, 1.0, 1.0, 1.0);
+};
+
+fun[exp] lab_delta_e_hyab(a: model::Lab, b: model::Lab): flt = {
+    var dl: flt = a.l - b.l;
+    var da: flt = a.a - b.a;
+    var db: flt = a.b - b.b;
+    if (dl != dl or da != da or db != db) { return 0.0 / 0.0; };
+    return math::abs_flt(dl) + math::hypot2(da, db);
+};
+
+fun[exp] lab_delta_e_cmc(a: model::Lab, b: model::Lab, l_wt: flt, c_wt: flt): flt = {
+    var[mut] a1: flt = a.a;
+    var[mut] b1: flt = a.b;
+    var[mut] a2: flt = b.a;
+    var[mut] b2: flt = b.b;
+    if (a.l != a.l or a1 != a1 or b1 != b1 or b.l != b.l or a2 != a2 or b2 != b2) { return 0.0 / 0.0; };
+    var[mut] ab_s: flt = 1.0;
+    var[mut] c1: flt = math::hypot2(a1, b1);
+    var[mut] c2: flt = math::hypot2(a2, b2);
+    var ab1_fin: bol = (a1 - a1) == 0.0 and (b1 - b1) == 0.0;
+    var ab2_fin: bol = (a2 - a2) == 0.0 and (b2 - b2) == 0.0;
+    if ((ab1_fin and (c1 - c1) != 0.0) or (ab2_fin and (c2 - c2) != 0.0)) {
+        ab_s = 0.5;
+        a1 = a1 * 0.5;
+        b1 = b1 * 0.5;
+        a2 = a2 * 0.5;
+        b2 = b2 * 0.5;
+        c1 = math::hypot2(a1, b1);
+        c2 = math::hypot2(a2, b2);
+    };
+    var dc: flt = c1 - c2;
+    var[mut] h1: flt = 0.0;
+    if (c1 > (0.0000001 * ab_s)) { h1 = math::wrap_deg(math::rad_to_deg(.atan2(b1, a1))); };
+    var[mut] sl: flt = 0.511;
+    if (a.l >= 16.0) { sl = 0.040975 / ((1.0 / a.l) + 0.01765); };
+    var[mut] sc: flt = 0.638;
+    if (c1 != c1) { sc = c1; }
+    else if (c1 > 0.0) { sc = (0.0638 / ((ab_s / c1) + 0.0131)) + 0.638; };
+    var[mut] f: flt = 1.0;
+    if (c1 < (10000000000.0 * ab_s)) {
+        var c1_u: flt = c1 / ab_s;
+        var c1_4: flt = c1_u * c1_u * c1_u * c1_u;
+        f = .sqrt(c1_4 / (c1_4 + 1900.0));
+    };
+    var[mut] t: flt = 0.36 + math::abs_flt(0.4 * .cos(math::deg_to_rad(h1 + 35.0)));
+    if (h1 >= 164.0 and h1 <= 345.0) {
+        t = 0.56 + math::abs_flt(0.2 * .cos(math::deg_to_rad(h1 + 168.0)));
+    };
+    var sh: flt = sc * ((f * t) + 1.0 - f);
+    var[mut] el: flt = l_wt;
+    var[mut] ec: flt = c_wt;
+    if (el != el or (el - el) != 0.0 or el <= 0.0) { el = 1.0; };
+    if (ec != ec or (ec - ec) != 0.0 or ec <= 0.0) { ec = 1.0; };
+    var tl: flt = scaled_diff_div2(a.l, b.l, el, sl);
+    var tc: flt = scaled_diff_div2(c1, c2, ec, ab_s * sc);
+    var th: flt = scaled_hue_term(a1, b1, c1, a2, b2, c2, ab_s * sh);
+    if (tl != tl or tc != tc or th != th) { return 0.0 / 0.0; };
+    return math::hypot2(math::hypot2(tl, tc), th);
+};
+
+fun[exp] delta_e_cie76(a: Color, b: Color): flt = {
+    return lab_delta_e_cie76(a.to_lab(), b.to_lab());
+};
+
+fun[exp] delta_e_cie94(a: Color, b: Color, textiles: bol): flt = {
+    return lab_delta_e_cie94(a.to_lab(), b.to_lab(), textiles);
+};
+
+fun[exp] delta_e_ciede2000(a: Color, b: Color): flt = {
+    return lab_delta_e_ciede2000(a.to_lab(), b.to_lab());
+};
+
+fun[exp] delta_e_oklab(a: Color, b: Color): flt = {
+    var oa: model::Oklab = a.to_oklab();
+    var ob: model::Oklab = b.to_oklab();
+    var dl: flt = oa.l - ob.l;
+    var da: flt = oa.a - ob.a;
+    var db: flt = oa.b - ob.b;
+    return .sqrt((dl * dl) + (da * da) + (db * db));
+};
+
+fun[exp] delta_e_hyab(a: Color, b: Color): flt = {
+    return lab_delta_e_hyab(a.to_lab(), b.to_lab());
+};
+
+fun[exp] delta_e_cmc(a: Color, b: Color, l_wt: flt, c_wt: flt): flt = {
+    return lab_delta_e_cmc(a.to_lab(), b.to_lab(), l_wt, c_wt);
+};

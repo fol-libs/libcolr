@@ -1,0 +1,304 @@
+// Environment color policy (NO_COLOR, CLICOLOR, CLICOLOR_FORCE, FORCE_COLOR, isatty) and OSC 44xxx discovery.
+
+con[exp] OVERRIDE_AUTO: int = 0;
+con[exp] OVERRIDE_FORCE_ON: int = 1;
+con[exp] OVERRIDE_FORCE_OFF: int = 2;
+
+typ[exp] ShouldColorize: rec = {
+    default_policy: ColorPolicy,
+    override_mode: int,
+};
+
+fun is_env_truthy(v: str): bol = {
+    var low: str = std::strn::to_lower(std::strn::trim(v));
+    if (.len(low) == 0) { return false; };
+    if (low == "0" or low == "false" or low == "no" or low == "off") { return false; };
+    return true;
+};
+
+fun[exp] profile_name(profile: u8): str = {
+    if (profile == PROFILE_TRUECOLOR) { return "truecolor"; };
+    if (profile == PROFILE_ANSI256) { return "ansi256"; };
+    if (profile == PROFILE_ANSI16) { return "ansi16"; };
+    return "none";
+};
+
+pro[exp] caps_apply_spec(c[mut, bor]: TermCaps, spec: str): non = {
+    if (c.disabled_by_env or .len(spec) == 0) { return; };
+    var items: vec[str] = std::strn::split(spec, ",");
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var tok: str = std::strn::trim(items[i]);
+        var col: int = std::strn::find(tok, ":");
+        if (col > 0) {
+            var code: int = parse_uint_strict(std::strn::sub(tok, 0, col));
+            var ver: int = parse_uint_strict(std::strn::sub(tok, col + 1, .len(tok) - col - 1));
+            if (code >= 44000 and ver > 0) {
+                var v: u8 = math::to_u8(math::clamp_int(ver, 1, 255));
+                c.available = true;
+                if (code == 44000) { c.v44000_caps = v; }
+                else if (code == 44001) { c.v44001_cell_query = v; }
+                else if (code == 44100) { c.v44100_palette_ns = v; }
+                else if (code == 44101) { c.v44101_opacity = v; }
+                else if (code == 44105) { c.v44105_tones = v; };
+            };
+        };
+        i = i + 1;
+    };
+    return;
+};
+
+fun parse_have_version(body: str): u8 = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    if (.len(parts) >= 2) {
+        var v: int = parse_uint_strict(std::strn::trim(parts[1]));
+        if (v >= 1 and v <= 255) { return math::to_u8(v); };
+    };
+    return 0;
+};
+
+fun have_csv_has_token(csv: str, target: str): bol = {
+    var items: vec[str] = std::strn::split(csv, ",");
+    var n: int = .len(items);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (std::strn::to_lower(std::strn::trim(items[i])) == target) { return true; };
+        i = i + 1;
+    };
+    return false;
+};
+
+pro[exp] caps_apply_have(c[mut, bor]: TermCaps, code: int, body: str): non = {
+    if (c.disabled_by_env or not std::strn::starts_with(body, "have;")) { return; };
+    if (code == 44000) {
+        var csv: str = std::strn::sub(body, 5, .len(body) - 5);
+        caps_apply_spec(c, csv);
+        return;
+    };
+    if (code == 44001) {
+        var v: u8 = parse_have_version(body);
+        if (math::from_u8(v) == 0) { return; };
+        c.available = true;
+        c.v44001_cell_query = v;
+        var parts: vec[str] = std::strn::split(body, ";");
+        if (.len(parts) >= 3 and have_csv_has_token(parts[2], "text")) {
+            c.v44001_text = true;
+        };
+        return;
+    };
+    if (code == 44100) {
+        var parts: vec[str] = std::strn::split(body, ";");
+        if (.len(parts) >= 2 and parse_uint_strict(std::strn::trim(parts[1])) == 44100) {
+            c.available = true;
+            c.v44100_palette_ns = 1;
+        };
+        return;
+    };
+    if (code == 44101) {
+        var v: u8 = parse_have_version(body);
+        if (math::from_u8(v) == 0) { return; };
+        c.available = true;
+        c.v44101_opacity = v;
+        return;
+    };
+    if (code == 44105) {
+        var v: u8 = parse_have_version(body);
+        if (math::from_u8(v) == 0) { return; };
+        c.available = true;
+        c.v44105_tones = v;
+        return;
+    };
+    return;
+};
+
+fun[exp] caps_has_palette_ns(c[bor]: TermCaps): bol = {
+    return c.available and not c.disabled_by_env and math::from_u8(c.v44100_palette_ns) > 0;
+};
+
+fun[exp] caps_has_opacity(c[bor]: TermCaps): bol = {
+    return c.available and not c.disabled_by_env and math::from_u8(c.v44101_opacity) > 0;
+};
+
+fun[exp] caps_has_tones(c[bor]: TermCaps): bol = {
+    return c.available and not c.disabled_by_env and math::from_u8(c.v44105_tones) > 0;
+};
+
+fun[exp] caps_has_cell_query(c[bor]: TermCaps): bol = {
+    return c.available and not c.disabled_by_env and math::from_u8(c.v44001_cell_query) > 0;
+};
+
+fun[exp] detect_profile_from_env(term_val: str, colorterm: str): u8 = {
+    var t_low: str = std::strn::to_lower(std::strn::trim(term_val));
+    if (t_low == "dumb") {
+        return PROFILE_NONE;
+    };
+    var ct_low: str = std::strn::to_lower(colorterm);
+    if (std::strn::contains(ct_low, "truecolor") or std::strn::contains(ct_low, "24bit")) {
+        return PROFILE_TRUECOLOR;
+    };
+    if (.len(t_low) == 0) {
+        return PROFILE_NONE;
+    };
+    if (std::strn::contains(t_low, "direct") or std::strn::contains(t_low, "kitty")) {
+        return PROFILE_TRUECOLOR;
+    };
+    if (std::strn::contains(t_low, "256color")) {
+        return PROFILE_ANSI256;
+    };
+    return PROFILE_ANSI16;
+};
+
+// Pure deterministic color policy evaluation from environment strings and TTY state.
+pro[exp] detect_policy_from_env(
+    no_color: str,
+    clicolor: str,
+    clicolor_force: str,
+    force_color: str,
+    term_val: str,
+    colorterm: str,
+    term_ext_osc: str,
+    no_osc44: str,
+    is_tty: bol,
+    override_mode: int,
+): ColorPolicy = {
+    var[mut] caps: TermCaps = term_caps_empty();
+    if (is_env_truthy(no_osc44)) {
+        caps.disabled_by_env = true;
+    } else if (.len(term_ext_osc) > 0) {
+        caps_apply_spec([mut, bor]caps, term_ext_osc);
+    };
+
+    var t_low: str = std::strn::to_lower(std::strn::trim(term_val));
+    var[mut] prof: u8 = detect_profile_from_env(term_val, colorterm);
+    if (caps.available and prof == PROFILE_NONE and t_low != "dumb") {
+        prof = PROFILE_TRUECOLOR;
+    };
+
+    var cli_t: str = std::strn::trim(clicolor);
+    var clif_t: str = std::strn::trim(clicolor_force);
+    var[mut] enabled: bol = is_tty and prof != PROFILE_NONE;
+    if (.len(cli_t) > 0 and cli_t == "0") {
+        enabled = false;
+    };
+    if (.len(no_color) > 0) {
+        enabled = false;
+    };
+    if ((.len(clif_t) > 0 and clif_t != "0") or is_env_truthy(force_color)) {
+        enabled = true;
+        if (prof == PROFILE_NONE) { prof = PROFILE_TRUECOLOR; };
+    };
+    if (override_mode == OVERRIDE_FORCE_ON) {
+        enabled = true;
+        if (prof == PROFILE_NONE) { prof = PROFILE_TRUECOLOR; };
+    } else if (override_mode == OVERRIDE_FORCE_OFF) {
+        enabled = false;
+    };
+
+    return {
+        enabled = enabled,
+        profile = prof,
+        sgr_mode = SGR_COLON,
+        tone_fallback = TONE_FALLBACK_COLON,
+        caps = caps,
+    };
+};
+
+pro[exp] detect_policy_with_override(override_mode: int): ColorPolicy = {
+    return detect_policy_from_env(
+        std::os::env("NO_COLOR"),
+        std::os::env("CLICOLOR"),
+        std::os::env("CLICOLOR_FORCE"),
+        std::os::env("FORCE_COLOR"),
+        std::os::env("TERM"),
+        std::os::env("COLORTERM"),
+        std::os::env("TERM_EXT_OSC"),
+        std::os::env("NO_OSC44XXX"),
+        std::term::isatty(std::term::STDOUT),
+        override_mode,
+    );
+};
+
+pro[exp] detect_policy(): ColorPolicy = {
+    return detect_policy_with_override(OVERRIDE_AUTO);
+};
+
+pro[exp] should_colorize(): bol = {
+    var p: ColorPolicy = detect_policy();
+    return p.enabled;
+};
+
+pro[exp] detect_profile(): u8 = {
+    var p: ColorPolicy = detect_policy();
+    return p.profile;
+};
+
+pro[exp] detect_term_caps(): TermCaps = {
+    var p: ColorPolicy = detect_policy();
+    return p.caps;
+};
+
+pro[exp] should_colorize_from_env(): ShouldColorize = {
+    return { default_policy = detect_policy(), override_mode = OVERRIDE_AUTO };
+};
+
+fun[exp] should_colorize_with_policy(pol: ColorPolicy): ShouldColorize = {
+    return { default_policy = pol, override_mode = OVERRIDE_AUTO };
+};
+
+fun[exp] (ShouldColorize[bor])should_colorize(): bol = {
+    if (self.override_mode == OVERRIDE_FORCE_ON) { return true; };
+    if (self.override_mode == OVERRIDE_FORCE_OFF) { return false; };
+    return self.default_policy.enabled;
+};
+
+fun[exp] (ShouldColorize[bor])policy(): ColorPolicy = {
+    var[mut] p: ColorPolicy = self.default_policy;
+    if (self.override_mode == OVERRIDE_FORCE_ON) {
+        p.enabled = true;
+        if (p.profile == PROFILE_NONE) { p.profile = PROFILE_TRUECOLOR; };
+    } else if (self.override_mode == OVERRIDE_FORCE_OFF) {
+        p.enabled = false;
+    };
+    return p;
+};
+
+pro[exp] (ShouldColorize[mut, bor])set_override(colored: bol): non = {
+    if (colored) { self.override_mode = OVERRIDE_FORCE_ON; }
+    else { self.override_mode = OVERRIDE_FORCE_OFF; };
+    return;
+};
+
+pro[exp] (ShouldColorize[mut, bor])unset_override(): non = {
+    self.override_mode = OVERRIDE_AUTO;
+    return;
+};
+
+// In-band OSC 44000;ask probe with individual 44100/44101/44105/44001 fallback over one raw-mode session.
+pro[exp] probe_term_caps_ms(timeout_ms: int): TermCaps = {
+    var[mut] caps: TermCaps = detect_term_caps();
+    if (caps.disabled_by_env) { return caps; };
+    if (not std::term::isatty(std::term::STDIN) or not std::term::isatty(std::term::STDOUT)) {
+        return caps;
+    };
+    var _raw_on: bol = std::term::raw_mode(true);
+    var rep: OscReply = osc_query_raw_ms("\e]44000;ask\e\\", 44000, timeout_ms);
+    if (rep.ok) {
+        caps_apply_have([mut, bor]caps, rep.code, rep.body);
+        if (caps_has_cell_query([bor]caps)) {
+            var rep_q: OscReply = osc_query_raw_ms("\e]44001;ask\e\\", 44001, timeout_ms);
+            if (rep_q.ok) { caps_apply_have([mut, bor]caps, rep_q.code, rep_q.body); };
+        };
+    } else {
+        var r_ns: OscReply = osc_query_raw_ms("\e]44100;ask\e\\", 44100, timeout_ms);
+        if (r_ns.ok) { caps_apply_have([mut, bor]caps, r_ns.code, r_ns.body); };
+        var r_op: OscReply = osc_query_raw_ms("\e]44101;ask\e\\", 44101, timeout_ms);
+        if (r_op.ok) { caps_apply_have([mut, bor]caps, r_op.code, r_op.body); };
+        var r_tn: OscReply = osc_query_raw_ms("\e]44105;ask\e\\", 44105, timeout_ms);
+        if (r_tn.ok) { caps_apply_have([mut, bor]caps, r_tn.code, r_tn.body); };
+        var r_cq: OscReply = osc_query_raw_ms("\e]44001;ask\e\\", 44001, timeout_ms);
+        if (r_cq.ok) { caps_apply_have([mut, bor]caps, r_cq.code, r_cq.body); };
+    };
+    var _raw_off: bol = std::term::raw_mode(false);
+    return caps;
+};

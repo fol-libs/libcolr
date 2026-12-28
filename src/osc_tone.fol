@@ -1,0 +1,473 @@
+// Bidirectional OSC 44105 Dynamic Palette Tones: 258-slot lazy LUT cache, inline SGR colon, scoped OSC, and server parser.
+
+con[exp] TONE_CACHE_SLOTS: int = 258;
+con[exp] TONE_SLOT_DEF_FG: int = 256;
+con[exp] TONE_SLOT_DEF_BG: int = 257;
+con[exp] TONE_STACK_MAX: int = 16;
+
+con[exp] TONE_CMD_NONE: int = 0;
+con[exp] TONE_CMD_ASK: int = 1;
+con[exp] TONE_CMD_USE: int = 2;
+con[exp] TONE_CMD_SELECT: int = 3;
+con[exp] TONE_CMD_END: int = 4;
+con[exp] TONE_CMD_RESET: int = 5;
+con[exp] TONE_CMD_MODE: int = 6;
+con[exp] TONE_CMD_QUERY: int = 7;
+
+typ[exp] ToneLutRow: rec = {
+    valid: bol,
+    base_rgb: int,
+    mode: int,
+    entries: vec[int],
+};
+
+typ[exp] ToneLutCache: rec = {
+    rows: vec[ToneLutRow],
+};
+
+typ[exp] Osc44105Cmd: rec = {
+    kind: int,
+    has_fg: bol,
+    fg_base: ColorTok,
+    fg_tone: int,
+    fg_mode: int,
+    has_bg: bol,
+    bg_base: ColorTok,
+    bg_tone: int,
+    bg_mode: int,
+    has_mode: bol,
+    mode: int,
+    query_tok: ColorTok,
+    query_raw: str,
+};
+
+// 258-slot lazy tone LUT cache (0..255 palette + 256 def_fg + 257 def_bg).
+fun empty_tone_lut_row(): ToneLutRow = {
+    return { valid = false, base_rgb = 0 - 1, mode = 0 - 1, entries = {} };
+};
+
+fun[exp] tone_cache_new(): ToneLutCache = {
+    var[mut] rows: vec[ToneLutRow] = {};
+    rows.reserve(TONE_CACHE_SLOTS);
+    var[mut] i: int = 0;
+    while (i < TONE_CACHE_SLOTS) {
+        rows.push(empty_tone_lut_row());
+        i = i + 1;
+    };
+    return { rows = [mov]rows };
+};
+
+pro[exp] tone_cache_warm(cache[mut, bor]: ToneLutCache, slot: int, base_rgb: int, mode_in: int): non = {
+    if (slot < 0 or slot >= TONE_CACHE_SLOTS) { return; };
+    while (.len(cache.rows) < TONE_CACHE_SLOTS) {
+        cache.rows.push(empty_tone_lut_row());
+    };
+    var clean: int = .bit_and(base_rgb, 0xFFFFFF);
+    var mode: int = clamp_wire_tone_mode(mode_in);
+    var row: ToneLutRow = cache.rows[slot];
+    if (row.valid and row.base_rgb == clean and row.mode == mode and .len(row.entries) == 256) {
+        return;
+    };
+    cache.rows[slot] = {
+        valid = true,
+        base_rgb = clean,
+        mode = mode,
+        entries = build_tone_lut_entries(clean, mode),
+    };
+    return;
+};
+
+fun[exp] tone_cache_resolve(cache[bor]: ToneLutCache, slot: int, base_rgb: int, tone_1based: int, mode_in: int): int = {
+    if (tone_1based <= 0) { return .bit_and(base_rgb, 0xFFFFFF); };
+    var t: int = tone_1based - 1;
+    if (t <= 0) { return 0xFFFFFF; };
+    if (t >= 255) { return 0x000000; };
+    var clean: int = .bit_and(base_rgb, 0xFFFFFF);
+    var mode: int = clamp_wire_tone_mode(mode_in);
+    if (slot >= 0 and slot < .len(cache.rows)) {
+        var row: ToneLutRow = cache.rows[slot];
+        if (row.valid and row.base_rgb == clean and row.mode == mode and .len(row.entries) == 256) {
+            return row.entries[t];
+        };
+    };
+    return apply_color_tone(clean, tone_1based, mode);
+};
+
+// Server-side OSC 44105 parser and reply formatters.
+fun empty_osc44105(): Osc44105Cmd = {
+    return {
+        kind = TONE_CMD_NONE,
+        has_fg = false,
+        fg_base = empty_color_tok(),
+        fg_tone = 0,
+        fg_mode = 0 - 1,
+        has_bg = false,
+        bg_base = empty_color_tok(),
+        bg_tone = 0,
+        bg_mode = 0 - 1,
+        has_mode = false,
+        mode = 0,
+        query_tok = empty_color_tok(),
+        query_raw = "",
+    };
+};
+
+fun parse_osc44105_side(val_in: str): Osc44105Cmd = {
+    var v: str = std::strn::trim(val_in);
+    var low: str = std::strn::to_lower(v);
+    var[mut] out: Osc44105Cmd = empty_osc44105();
+    if (low == "none" or low == "off" or low == "clear") {
+        out.has_fg = true;
+        out.fg_tone = 0;
+        return out;
+    };
+    var[mut] bare_s: str = v;
+    if (std::strn::starts_with(bare_s, "/")) {
+        bare_s = std::strn::sub(bare_s, 1, .len(bare_s) - 1);
+    };
+    var col_i: int = std::strn::find(bare_s, ":");
+    var[mut] num_s: str = bare_s;
+    var[mut] parsed_m: int = 0 - 1;
+    var[mut] mode_ok: bol = true;
+    if (col_i > 0 and col_i + 1 < .len(bare_s) and std::strn::find(bare_s, "/") < 0) {
+        num_s = std::strn::sub(bare_s, 0, col_i);
+        parsed_m = parse_tone_mode(std::strn::sub(bare_s, col_i + 1, .len(bare_s) - col_i - 1));
+        if (parsed_m < 0) { mode_ok = false; };
+    };
+    var bare_v: int = parse_uint_strict(num_s);
+    if (mode_ok and bare_v >= 0 and bare_v <= 255) {
+        out.has_fg = true;
+        out.fg_tone = bare_v + 1;
+        if (parsed_m >= 0) {
+            out.has_mode = true;
+            out.mode = parsed_m;
+            out.fg_mode = parsed_m;
+        };
+        return out;
+    };
+    var ct: ColorTok = parse_color_token(v);
+    if (ct.kind != COL_TOK_NONE and ct.tone > 0) {
+        out.has_fg = true;
+        out.fg_base = ct;
+        out.fg_tone = ct.tone;
+        if (ct.tone_mode >= 0) {
+            out.has_mode = true;
+            out.mode = ct.tone_mode;
+            out.fg_mode = ct.tone_mode;
+        };
+        return out;
+    };
+    return out;
+};
+
+fun[exp] parse_osc44105(body: str): Osc44105Cmd = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    var n: int = .len(parts);
+    if (n == 0) { return empty_osc44105(); };
+    var verb: str = std::strn::to_lower(std::strn::trim(parts[0]));
+    if (verb == "ask" or verb == "?") {
+        var[mut] out: Osc44105Cmd = empty_osc44105();
+        out.kind = TONE_CMD_ASK;
+        return out;
+    };
+    if (verb == "end") {
+        var[mut] out: Osc44105Cmd = empty_osc44105();
+        out.kind = TONE_CMD_END;
+        return out;
+    };
+    if (verb == "reset") {
+        var[mut] out: Osc44105Cmd = empty_osc44105();
+        out.kind = TONE_CMD_RESET;
+        return out;
+    };
+    if (verb == "mode") {
+        if (n < 2) { return empty_osc44105(); };
+        var m: int = parse_tone_mode(parts[1]);
+        if (m < 0) { return empty_osc44105(); };
+        var[mut] out: Osc44105Cmd = empty_osc44105();
+        out.kind = TONE_CMD_MODE;
+        out.has_mode = true;
+        out.mode = m;
+        return out;
+    };
+    if (verb == "query") {
+        if (n < 2) { return empty_osc44105(); };
+        var raw_spec: str = std::strn::trim(parts[1]);
+        var qt: ColorTok = parse_color_token(raw_spec);
+        if (qt.kind == COL_TOK_NONE) { return empty_osc44105(); };
+        var[mut] out: Osc44105Cmd = empty_osc44105();
+        out.kind = TONE_CMD_QUERY;
+        out.query_tok = qt;
+        out.query_raw = raw_spec;
+        if (n >= 3) {
+            var p2: str = std::strn::trim(parts[2]);
+            var eq2: int = std::strn::find(p2, "=");
+            var[mut] ms: str = p2;
+            if (eq2 > 0) {
+                var k2: str = std::strn::to_lower(std::strn::sub(p2, 0, eq2));
+                if (k2 == "mode" or k2 == "curve") {
+                    ms = std::strn::sub(p2, eq2 + 1, .len(p2) - eq2 - 1);
+                };
+            };
+            var m2: int = parse_tone_mode(ms);
+            if (m2 >= 0) {
+                out.has_mode = true;
+                out.mode = m2;
+            };
+        };
+        return out;
+    };
+    if (verb == "use" or verb == "set" or verb == "select") {
+        var[mut] out: Osc44105Cmd = empty_osc44105();
+        if (verb == "select") { out.kind = TONE_CMD_SELECT; } else { out.kind = TONE_CMD_USE; };
+        var[mut] i: int = 1;
+        while (i < n) {
+            var tok: str = std::strn::trim(parts[i]);
+            var eq: int = std::strn::find(tok, "=");
+            if (eq > 0) {
+                var k: str = std::strn::to_lower(std::strn::sub(tok, 0, eq));
+                var v: str = std::strn::sub(tok, eq + 1, .len(tok) - eq - 1);
+                if (k == "fg") {
+                    var sd: Osc44105Cmd = parse_osc44105_side(v);
+                    if (not sd.has_fg) { return empty_osc44105(); };
+                    out.has_fg = true;
+                    out.fg_base = sd.fg_base;
+                    out.fg_tone = sd.fg_tone;
+                    out.fg_mode = sd.fg_mode;
+                    if (sd.has_mode and not out.has_mode) {
+                        out.has_mode = true;
+                        out.mode = sd.mode;
+                    };
+                } else if (k == "bg") {
+                    var sd: Osc44105Cmd = parse_osc44105_side(v);
+                    if (not sd.has_fg) { return empty_osc44105(); };
+                    out.has_bg = true;
+                    out.bg_base = sd.fg_base;
+                    out.bg_tone = sd.fg_tone;
+                    out.bg_mode = sd.fg_mode;
+                    if (sd.has_mode and not out.has_mode) {
+                        out.has_mode = true;
+                        out.mode = sd.mode;
+                    };
+                } else if (k == "mode" or k == "curve") {
+                    var m: int = parse_tone_mode(v);
+                    if (m < 0) { return empty_osc44105(); };
+                    out.has_mode = true;
+                    out.mode = m;
+                };
+            };
+            i = i + 1;
+        };
+        if (not out.has_fg and not out.has_bg and not out.has_mode) {
+            return empty_osc44105();
+        };
+        return out;
+    };
+    return empty_osc44105();
+};
+
+fun sanitize_tone_spec(s: str): str = {
+    var n: int = .len(s);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b >= 32 and b <= 126 and b != 59) {
+            out.push(math::to_u8(b));
+        };
+        i = i + 1;
+    };
+    return std::strn::trim(.str_from_bytes(out));
+};
+
+fun[exp] format_osc44105_have(use_bel: bol): str = {
+    return osc_emit_term(OSC_CODE_TONES, "have;1;oklab,oklch,srgb", use_bel);
+};
+
+fun[exp] format_osc44105_color(spec: str, rgb: int, use_bel: bol): str = {
+    var clean: str = sanitize_tone_spec(spec);
+    return osc_emit_term(OSC_CODE_TONES, "color;" + clean + ";" + format_u24_hex(rgb), use_bel);
+};
+
+// Inline SGR colon tone emitters.
+pro[exp] write_sgr_toned_index(w[mut, bor]: vec[u8], kind: int, idx: int, tone: int, tone_mode: u8): non = {
+    buf_push_uint(w, kind);
+    buf_push_str(w, ":5:");
+    buf_push_uint(w, math::clamp_int(idx, 0, 255));
+    buf_push_byte(w, 58);
+    buf_push_uint(w, math::clamp_int(tone, 0, 255));
+    if (tone_mode != TONE_MODE_DEFAULT) {
+        buf_push_byte(w, 58);
+        buf_push_uint(w, tone_mode_to_wire(tone_mode));
+    };
+    return;
+};
+
+pro[exp] write_sgr_toned_default(w[mut, bor]: vec[u8], code: int, tone: int, tone_mode: u8): non = {
+    buf_push_uint(w, code);
+    buf_push_byte(w, 58);
+    buf_push_uint(w, math::clamp_int(tone, 0, 255));
+    if (tone_mode != TONE_MODE_DEFAULT) {
+        buf_push_byte(w, 58);
+        buf_push_uint(w, tone_mode_to_wire(tone_mode));
+    };
+    return;
+};
+
+fun sgr_toned_suffix(tone: int, tone_mode: u8): str = {
+    var[mut] s: str = ":" + std::fmt::int_to_str(math::clamp_int(tone, 0, 255));
+    if (tone_mode != TONE_MODE_DEFAULT) {
+        s = s + ":" + std::fmt::int_to_str(tone_mode_to_wire(tone_mode));
+    };
+    return s;
+};
+
+fun[exp] sgr_fg_toned(idx: int, tone: int, tone_mode: u8): str = {
+    return "\e[38:5:" + std::fmt::int_to_str(math::clamp_int(idx, 0, 255)) + sgr_toned_suffix(tone, tone_mode) + "m";
+};
+
+fun[exp] sgr_bg_toned(idx: int, tone: int, tone_mode: u8): str = {
+    return "\e[48:5:" + std::fmt::int_to_str(math::clamp_int(idx, 0, 255)) + sgr_toned_suffix(tone, tone_mode) + "m";
+};
+
+fun[exp] sgr_ul_toned(idx: int, tone: int, tone_mode: u8): str = {
+    return "\e[58:5:" + std::fmt::int_to_str(math::clamp_int(idx, 0, 255)) + sgr_toned_suffix(tone, tone_mode) + "m";
+};
+
+fun[exp] sgr_ansi_toned(sgr_code: int, tone: int, tone_mode: u8): str = {
+    return "\e[" + std::fmt::int_to_str(sgr_code) + sgr_toned_suffix(tone, tone_mode) + "m";
+};
+
+// Scoped OSC 44105 client emitters (string + vec[u8]) and live PTY query.
+fun[exp] tone_ask(): str = {
+    return osc_emit(OSC_CODE_TONES, "ask");
+};
+
+fun[exp] tone_mode_seq(wire_mode: int): str = {
+    return osc_emit(OSC_CODE_TONES, "mode;" + tone_mode_name(wire_mode));
+};
+
+fun tone_build_use_body(verb: str, fg_spec: str, bg_spec: str, wire_mode: int): str = {
+    var clean_fg: str = sanitize_tone_spec(fg_spec);
+    var clean_bg: str = sanitize_tone_spec(bg_spec);
+    if (.len(clean_fg) == 0 and .len(clean_bg) == 0 and wire_mode < 0) { return ""; };
+    var[mut] body: str = verb;
+    if (.len(clean_fg) > 0) { body = body + ";fg=" + clean_fg; };
+    if (.len(clean_bg) > 0) { body = body + ";bg=" + clean_bg; };
+    if (wire_mode >= 0) { body = body + ";mode=" + tone_mode_name(wire_mode); };
+    return body;
+};
+
+fun[exp] tone_use(fg_spec: str, bg_spec: str, wire_mode: int): str = {
+    var body: str = tone_build_use_body("use", fg_spec, bg_spec, wire_mode);
+    if (.len(body) == 0) { return ""; };
+    return osc_emit(OSC_CODE_TONES, body);
+};
+
+fun[exp] tone_select(fg_spec: str, bg_spec: str, wire_mode: int): str = {
+    var body: str = tone_build_use_body("select", fg_spec, bg_spec, wire_mode);
+    if (.len(body) == 0) { return ""; };
+    return osc_emit(OSC_CODE_TONES, body);
+};
+
+fun[exp] tone_end(): str = {
+    return osc_emit(OSC_CODE_TONES, "end");
+};
+
+fun[exp] tone_reset(): str = {
+    return osc_emit(OSC_CODE_TONES, "reset");
+};
+
+fun[exp] tone_scoped(fg_spec: str, bg_spec: str, wire_mode: int, content: str): str = {
+    var open: str = tone_use(fg_spec, bg_spec, wire_mode);
+    if (.len(open) == 0) { return content; };
+    return open + content + tone_end();
+};
+
+pro[exp] write_tone_use(w[mut, bor]: vec[u8], fg_spec: str, bg_spec: str, wire_mode: int): non = {
+    var clean_fg: str = sanitize_tone_spec(fg_spec);
+    var clean_bg: str = sanitize_tone_spec(bg_spec);
+    if (.len(clean_fg) == 0 and .len(clean_bg) == 0 and wire_mode < 0) { return; };
+    write_osc_head(w, OSC_CODE_TONES, "use");
+    if (.len(clean_fg) > 0) { write_osc_kv_str(w, "fg", clean_fg); };
+    if (.len(clean_bg) > 0) { write_osc_kv_str(w, "bg", clean_bg); };
+    if (wire_mode >= 0) { write_osc_kv_str(w, "mode", tone_mode_name(wire_mode)); };
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_tone_select(w[mut, bor]: vec[u8], fg_spec: str, bg_spec: str, wire_mode: int): non = {
+    var clean_fg: str = sanitize_tone_spec(fg_spec);
+    var clean_bg: str = sanitize_tone_spec(bg_spec);
+    if (.len(clean_fg) == 0 and .len(clean_bg) == 0 and wire_mode < 0) { return; };
+    write_osc_head(w, OSC_CODE_TONES, "select");
+    if (.len(clean_fg) > 0) { write_osc_kv_str(w, "fg", clean_fg); };
+    if (.len(clean_bg) > 0) { write_osc_kv_str(w, "bg", clean_bg); };
+    if (wire_mode >= 0) { write_osc_kv_str(w, "mode", tone_mode_name(wire_mode)); };
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_tone_end(w[mut, bor]: vec[u8]): non = {
+    write_osc_head(w, OSC_CODE_TONES, "end");
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_tone_reset(w[mut, bor]: vec[u8]): non = {
+    write_osc_head(w, OSC_CODE_TONES, "reset");
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_tone_mode(w[mut, bor]: vec[u8], wire_mode: int): non = {
+    write_osc_head(w, OSC_CODE_TONES, "mode");
+    buf_push_byte(w, 59);
+    buf_push_str(w, tone_mode_name(wire_mode));
+    write_osc_end(w);
+    return;
+};
+
+fun[exp] tone_query_seq(spec: str, wire_mode: int): str = {
+    var clean: str = sanitize_tone_spec(spec);
+    if (.len(clean) == 0) { return ""; };
+    var[mut] body: str = "query;" + clean;
+    if (wire_mode >= 0) { body = body + ";mode=" + tone_mode_name(wire_mode); };
+    return osc_emit(OSC_CODE_TONES, body);
+};
+
+fun[exp] tone_parse_query_reply(body: str): Color / str = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    if (.len(parts) < 3 or parts[0] != "color") {
+        report "unexpected OSC 44105 reply";
+    };
+    return parse_color(parts[2]) || report;
+};
+
+pro[exp] tone_query_live_ms(spec: str, wire_mode: int, timeout_ms: int): Color / str = {
+    var req: str = tone_query_seq(spec, wire_mode);
+    if (.len(req) == 0) { report "empty OSC 44105 query spec"; };
+    var rep: OscReply = osc_query_ms(req, OSC_CODE_TONES, timeout_ms);
+    if (not rep.ok) { report "no OSC 44105 reply"; };
+    return tone_parse_query_reply(rep.body) || report;
+};
+
+// Offline tone ramp using the 256-entry LUT engine.
+fun[exp] tone_ramp_colors(base: Color, steps: int, wire_mode: int): vec[Color] = {
+    var[mut] out: vec[Color] = {};
+    if (steps <= 0) { return out; };
+    var u24: int = color_to_u24(base);
+    var lut: vec[int] = build_tone_lut_entries(u24, wire_mode);
+    if (steps == 1) {
+        out.push(color_from_u24(lut[128]));
+        return out;
+    };
+    var[mut] i: int = 0;
+    while (i < steps) {
+        var t: int = (i * 255) / (steps - 1);
+        out.push(color_from_u24(lut[t]));
+        i = i + 1;
+    };
+    return out;
+};

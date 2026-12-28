@@ -1,0 +1,80 @@
+// Chromatic adaptation transforms (Bradford, Von Kries, XYZ Scaling, CAT02, CAT16).
+
+use math: loc = {"../math"};
+use white_point: loc = {"../white_point"};
+
+typ[exp] AdaptMethod: ent = {
+    con Bradford;
+    con VonKries;
+    con XyzScaling;
+    con Cat02;
+    con Cat16;
+};
+
+fun[exp] cone_matrix(method: AdaptMethod): math::Mat3 = {
+    when(method) {
+        is(AdaptMethod::Bradford) {
+            return math::mat3(
+                0.8951000, 0.2664000, 0.0 - 0.1614000,
+                0.0 - 0.7502000, 1.7135000, 0.0367000,
+                0.0389000, 0.0 - 0.0685000, 1.0296000,
+            );
+        }
+        is(AdaptMethod::VonKries) {
+            return math::mat3(
+                0.4002400, 0.7076000, 0.0 - 0.0808100,
+                0.0 - 0.2263000, 1.1653200, 0.0457000,
+                0.0, 0.0, 0.9182200,
+            );
+        }
+        is(AdaptMethod::XyzScaling) {
+            return math::mat3_identity();
+        }
+        is(AdaptMethod::Cat02) {
+            return math::mat3(
+                0.7328, 0.4296, 0.0 - 0.1624,
+                0.0 - 0.7036, 1.6975, 0.0061,
+                0.0030, 0.0136, 0.9834,
+            );
+        }
+        is(AdaptMethod::Cat16) {
+            return math::mat3(
+                0.401288, 0.650173, 0.0 - 0.051461,
+                0.0 - 0.250268, 1.204414, 0.045854,
+                0.0 - 0.002079, 0.048952, 0.953127,
+            );
+        }
+    };
+};
+
+fun[exp] adapt_matrix(
+    src_wp: white_point::WhitePoint,
+    dst_wp: white_point::WhitePoint,
+    method: AdaptMethod,
+): math::Mat3 = {
+    var m: math::Mat3 = cone_matrix(method);
+    var m_inv: math::Mat3 = math::mat3_invert([bor]m) || math::mat3_identity();
+    var src_cone: math::Vec3 = math::mat3_mul_vec([bor]m, math::vec3(src_wp.x, src_wp.y, src_wp.z));
+    var dst_cone: math::Vec3 = math::mat3_mul_vec([bor]m, math::vec3(dst_wp.x, dst_wp.y, dst_wp.z));
+    if (math::abs_flt(src_cone.x) < 0.000000000001
+        or math::abs_flt(src_cone.y) < 0.000000000001
+        or math::abs_flt(src_cone.z) < 0.000000000001) {
+        return math::mat3_identity();
+    };
+    var s0: flt = dst_cone.x / src_cone.x;
+    var s1: flt = dst_cone.y / src_cone.y;
+    var s2: flt = dst_cone.z / src_cone.z;
+    var scale: math::Mat3 = math::mat3_diag(s0, s1, s2);
+    var tmp: math::Mat3 = math::mat3_mul_mat([bor]scale, [bor]m);
+    return math::mat3_mul_mat([bor]m_inv, [bor]tmp);
+};
+
+fun[exp] adapt_xyz(
+    v: math::Vec3,
+    src_wp: white_point::WhitePoint,
+    dst_wp: white_point::WhitePoint,
+    method: AdaptMethod,
+): math::Vec3 = {
+    var mat: math::Mat3 = adapt_matrix(src_wp, dst_wp, method);
+    return math::mat3_mul_vec([bor]mat, v);
+};

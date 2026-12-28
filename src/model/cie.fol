@@ -1,0 +1,340 @@
+// Device-independent CIE models: XYZ, xyY, LMS, CIELAB, CIELCh_ab, CIELUV, and CIELCh_uv.
+
+con CIE_EPSILON: flt = 0.008856451679035631;
+con CIE_KAPPA: flt = 903.2962962962963;
+
+typ[exp] Xyz()(ColorModel, GamutCheck): rec = {
+    x: flt,
+    y: flt,
+    z: flt,
+};
+
+typ[exp] XyY()(ColorModel, GamutCheck): rec = {
+    x: flt,
+    y: flt,
+    lum: flt,
+};
+
+typ[exp] LmsModel: ent = {
+    con Bradford;
+    con VonKries;
+    con HuntPointerEstevez;
+    con Cat02;
+    con Cat16;
+};
+
+typ[exp] Lms()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    m: flt,
+    s: flt,
+};
+
+typ[exp] Lab()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    a: flt,
+    b: flt,
+};
+
+typ[exp] Lchab()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    c: flt,
+    h: flt,
+};
+
+typ[exp] Luv()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    u: flt,
+    v: flt,
+};
+
+typ[exp] Lchuv()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    c: flt,
+    h: flt,
+};
+
+fun[exp] xyz_new(x: flt, y: flt, z: flt): Xyz = { return { x = x, y = y, z = z }; };
+fun[exp] xyy_new(x: flt, y: flt, lum: flt): XyY = { return { x = x, y = y, lum = lum }; };
+fun[exp] lms_new(l: flt, m: flt, s: flt): Lms = { return { l = l, m = m, s = s }; };
+fun[exp] lab_new(l: flt, a: flt, b: flt): Lab = { return { l = l, a = a, b = b }; };
+fun[exp] lchab_new(l: flt, c: flt, h: flt): Lchab = { return { l = l, c = c, h = math::wrap_deg(h) }; };
+fun[exp] luv_new(l: flt, u: flt, v: flt): Luv = { return { l = l, u = u, v = v }; };
+fun[exp] lchuv_new(l: flt, c: flt, h: flt): Lchuv = { return { l = l, c = c, h = math::wrap_deg(h) }; };
+
+// --- sRGB <-> XYZ (D65) ---
+
+fun[exp] rgb_to_xyz(c: Rgb): Xyz = {
+    var lin: Rgb = rgb_to_linear(c);
+    var x: flt = (0.4124564 * lin.r) + (0.3575761 * lin.g) + (0.1804375 * lin.b);
+    var y: flt = (0.2126729 * lin.r) + (0.7151522 * lin.g) + (0.0721750 * lin.b);
+    var z: flt = (0.0193339 * lin.r) + (0.1191920 * lin.g) + (0.9503041 * lin.b);
+    return { x = x, y = y, z = z };
+};
+
+fun[exp] xyz_to_rgb(c: Xyz): Rgb = {
+    var lr: flt = (3.2404542 * c.x) - (1.5371385 * c.y) - (0.4985314 * c.z);
+    var lg: flt = (0.0 - (0.9692660 * c.x)) + (1.8760108 * c.y) + (0.0415560 * c.z);
+    var lb: flt = (0.0556434 * c.x) - (0.2040259 * c.y) + (1.0572252 * c.z);
+    return rgb_from_linear({ r = lr, g = lg, b = lb });
+};
+
+fun[exp] (Xyz)to_srgb_vec(): math::Vec3 = { return xyz_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Xyz)in_gamut(): bol = { return xyz_to_rgb(self).in_gamut(); };
+
+// --- XYZ <-> xyY ---
+
+fun[exp] xyz_to_xyy(c: Xyz, wp: white_point::WhitePoint): XyY = {
+    var sum: flt = c.x + c.y + c.z;
+    if (math::abs_flt(sum) < 0.000000000001) {
+        var ch: white_point::Chromaticity = white_point::to_xy(wp);
+        return { x = ch.x, y = ch.y, lum = 0.0 };
+    };
+    return { x = c.x / sum, y = c.y / sum, lum = c.y };
+};
+
+fun[exp] xyy_to_xyz(c: XyY): Xyz = {
+    if (math::abs_flt(c.y) < 0.000000000001) {
+        return { x = 0.0, y = 0.0, z = 0.0 };
+    };
+    return {
+        x = (c.x * c.lum) / c.y,
+        y = c.lum,
+        z = ((1.0 - c.x - c.y) * c.lum) / c.y,
+    };
+};
+
+fun[exp] (XyY)to_srgb_vec(): math::Vec3 = { return xyz_to_rgb(xyy_to_xyz(self)).to_srgb_vec(); };
+fun[exp] (XyY)in_gamut(): bol = {
+    return self.y > 0.000000000001 and self.x >= 0.0 and self.lum >= 0.0
+    and (self.x + self.y) <= 1.000001 and xyz_to_rgb(xyy_to_xyz(self)).in_gamut();
+};
+
+fun[exp] rgb_to_xyy(c: Rgb): XyY = { return xyz_to_xyy(rgb_to_xyz(c), white_point::d65()); };
+fun[exp] xyy_to_rgb(c: XyY): Rgb = { return xyz_to_rgb(xyy_to_xyz(c)); };
+
+// --- XYZ <-> LMS (5 cone response matrices) ---
+
+fun[exp] lms_matrix(model: LmsModel): math::Mat3 = {
+    when(model) {
+        is(LmsModel::Bradford) { return adapt::cone_matrix(adapt::AdaptMethod::Bradford); }
+        is(LmsModel::VonKries) { return adapt::cone_matrix(adapt::AdaptMethod::VonKries); }
+        is(LmsModel::Cat02) { return adapt::cone_matrix(adapt::AdaptMethod::Cat02); }
+        is(LmsModel::Cat16) { return adapt::cone_matrix(adapt::AdaptMethod::Cat16); }
+        is(LmsModel::HuntPointerEstevez) {
+            return math::mat3(
+                0.38971, 0.68898, 0.0 - 0.07868,
+                0.0 - 0.22981, 1.18340, 0.04641,
+                0.0, 0.0, 1.0,
+            );
+        }
+    };
+};
+
+fun[exp] xyz_to_lms(c: Xyz, model: LmsModel): Lms = {
+    var m: math::Mat3 = lms_matrix(model);
+    var v: math::Vec3 = math::mat3_mul_vec([bor]m, math::vec3(c.x, c.y, c.z));
+    return { l = v.x, m = v.y, s = v.z };
+};
+
+fun[exp] lms_to_xyz(c: Lms, model: LmsModel): Xyz = {
+    var m: math::Mat3 = lms_matrix(model);
+    var minv: math::Mat3 = math::mat3_invert([bor]m) || math::mat3_identity();
+    var v: math::Vec3 = math::mat3_mul_vec([bor]minv, math::vec3(c.l, c.m, c.s));
+    return { x = v.x, y = v.y, z = v.z };
+};
+
+fun[exp] rgb_to_lms(c: Rgb, model: LmsModel): Lms = { return xyz_to_lms(rgb_to_xyz(c), model); };
+fun[exp] lms_to_rgb(c: Lms, model: LmsModel): Rgb = { return xyz_to_rgb(lms_to_xyz(c, model)); };
+fun[exp] (Lms)to_srgb_vec(): math::Vec3 = { return lms_to_rgb(self, LmsModel::Bradford).to_srgb_vec(); };
+fun[exp] (Lms)in_gamut(): bol = { return lms_to_rgb(self, LmsModel::Bradford).in_gamut(); };
+
+// --- XYZ <-> CIELAB & CIELCh_ab ---
+
+fun lab_f(t: flt): flt = {
+    if (t > CIE_EPSILON) { return math::cbrt_signed(t); };
+    return ((CIE_KAPPA * t) + 16.0) / 116.0;
+};
+
+fun[exp] xyz_to_lab_wp(c: Xyz, wp: white_point::WhitePoint): Lab = {
+    if (math::abs_flt(wp.x) < 0.000000000001
+        or math::abs_flt(wp.y) < 0.000000000001
+        or math::abs_flt(wp.z) < 0.000000000001) {
+        return { l = 0.0, a = 0.0, b = 0.0 };
+    };
+    var fx: flt = lab_f(c.x / wp.x);
+    var fy: flt = lab_f(c.y / wp.y);
+    var fz: flt = lab_f(c.z / wp.z);
+    return {
+        l = (116.0 * fy) - 16.0,
+        a = 500.0 * (fx - fy),
+        b = 200.0 * (fy - fz),
+    };
+};
+
+fun[exp] lab_to_xyz_wp(c: Lab, wp: white_point::WhitePoint): Xyz = {
+    var fy: flt = (c.l + 16.0) / 116.0;
+    var fx: flt = fy + (c.a / 500.0);
+    var fz: flt = fy - (c.b / 200.0);
+    var fx3: flt = fx * fx * fx;
+    var fz3: flt = fz * fz * fz;
+    var[mut] xr: flt = fx3;
+    if (fx3 <= CIE_EPSILON) { xr = ((116.0 * fx) - 16.0) / CIE_KAPPA; };
+    var[mut] yr: flt = c.l / CIE_KAPPA;
+    if (c.l > CIE_KAPPA * CIE_EPSILON) { yr = fy * fy * fy; };
+    var[mut] zr: flt = fz3;
+    if (fz3 <= CIE_EPSILON) { zr = ((116.0 * fz) - 16.0) / CIE_KAPPA; };
+    return { x = xr * wp.x, y = yr * wp.y, z = zr * wp.z };
+};
+
+fun[exp] rgb_to_lab(c: Rgb): Lab = {
+    return xyz_to_lab_wp(rgb_to_xyz(c), white_point::d65());
+};
+
+fun[exp] lab_to_rgb(c: Lab): Rgb = {
+    return xyz_to_rgb(lab_to_xyz_wp(c, white_point::d65()));
+};
+
+fun[exp] rgb_to_lab_d50(c: Rgb): Lab = {
+    var x65: Xyz = rgb_to_xyz(c);
+    var x50: math::Vec3 = adapt::adapt_xyz(
+        math::vec3(x65.x, x65.y, x65.z),
+        white_point::d65(),
+        white_point::d50(),
+        adapt::AdaptMethod::Bradford,
+    );
+    return xyz_to_lab_wp({ x = x50.x, y = x50.y, z = x50.z }, white_point::d50());
+};
+
+fun[exp] lab_d50_to_rgb(c: Lab): Rgb = {
+    var x50: Xyz = lab_to_xyz_wp(c, white_point::d50());
+    var x65: math::Vec3 = adapt::adapt_xyz(
+        math::vec3(x50.x, x50.y, x50.z),
+        white_point::d50(),
+        white_point::d65(),
+        adapt::AdaptMethod::Bradford,
+    );
+    return xyz_to_rgb({ x = x65.x, y = x65.y, z = x65.z });
+};
+
+fun[exp] lab_to_lchab(c: Lab): Lchab = {
+    var ch: flt = math::hypot2(c.a, c.b);
+    var[mut] h: flt = 0.0;
+    if (ch > 0.0000001) {
+        h = math::wrap_deg(math::rad_to_deg(.atan2(c.b, c.a)));
+    };
+    return { l = c.l, c = ch, h = h };
+};
+
+fun[exp] lchab_to_lab(c: Lchab): Lab = {
+    var hr: flt = math::deg_to_rad(c.h);
+    return { l = c.l, a = c.c * .cos(hr), b = c.c * .sin(hr) };
+};
+
+fun[exp] (Lab)to_srgb_vec(): math::Vec3 = { return lab_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Lab)in_gamut(): bol = { return lab_to_rgb(self).in_gamut(); };
+fun[exp] (Lchab)to_srgb_vec(): math::Vec3 = { return lab_to_rgb(lchab_to_lab(self)).to_srgb_vec(); };
+fun[exp] (Lchab)in_gamut(): bol = {
+    return self.c >= 0.0 and self.h == self.h and (self.h - self.h) == 0.0
+    and lab_to_rgb(lchab_to_lab(self)).in_gamut();
+};
+
+fun[exp] rgb_to_lchab(c: Rgb): Lchab = { return lab_to_lchab(rgb_to_lab(c)); };
+fun[exp] lchab_to_rgb(c: Lchab): Rgb = { return lab_to_rgb(lchab_to_lab(c)); };
+
+// --- XYZ <-> CIELUV & CIELCh_uv ---
+
+fun[exp] xyz_to_luv_wp(c: Xyz, wp: white_point::WhitePoint): Luv = {
+    if (math::abs_flt(wp.y) < 0.000000000001) {
+        return { l = 0.0, u = 0.0, v = 0.0 };
+    };
+    var yr: flt = c.y / wp.y;
+    var[mut] l: flt = CIE_KAPPA * yr;
+    if (yr > CIE_EPSILON) {
+        l = (116.0 * math::cbrt_signed(yr)) - 16.0;
+    };
+    var denom: flt = c.x + (15.0 * c.y) + (3.0 * c.z);
+    var wdenom: flt = wp.x + (15.0 * wp.y) + (3.0 * wp.z);
+    if (math::abs_flt(denom) < 0.000000000001 or math::abs_flt(wdenom) < 0.000000000001) {
+        return { l = l, u = 0.0, v = 0.0 };
+    };
+    var up: flt = (4.0 * c.x) / denom;
+    var vp: flt = (9.0 * c.y) / denom;
+    var ur: flt = (4.0 * wp.x) / wdenom;
+    var vr: flt = (9.0 * wp.y) / wdenom;
+    return {
+        l = l,
+        u = 13.0 * l * (up - ur),
+        v = 13.0 * l * (vp - vr),
+    };
+};
+
+fun[exp] luv_to_xyz_wp(c: Luv, wp: white_point::WhitePoint): Xyz = {
+    if (c.l <= 0.000000000001) {
+        return { x = 0.0, y = 0.0, z = 0.0 };
+    };
+    var wdenom: flt = wp.x + (15.0 * wp.y) + (3.0 * wp.z);
+    if (math::abs_flt(wdenom) < 0.000000000001) {
+        return { x = 0.0, y = 0.0, z = 0.0 };
+    };
+    var ur: flt = (4.0 * wp.x) / wdenom;
+    var vr: flt = (9.0 * wp.y) / wdenom;
+    var[mut] yr: flt = c.l / CIE_KAPPA;
+    if (c.l > CIE_KAPPA * CIE_EPSILON) {
+        var t: flt = (c.l + 16.0) / 116.0;
+        yr = t * t * t;
+    };
+    var y: flt = yr * wp.y;
+    var up: flt = (c.u / (13.0 * c.l)) + ur;
+    var vp: flt = (c.v / (13.0 * c.l)) + vr;
+    if (math::abs_flt(vp) < 0.000000000001) {
+        return { x = 0.0, y = y, z = 0.0 };
+    };
+    var x: flt = y * ((9.0 * up) / (4.0 * vp));
+    var z: flt = y * ((12.0 - (3.0 * up) - (20.0 * vp)) / (4.0 * vp));
+    return { x = x, y = y, z = z };
+};
+
+fun[exp] rgb_to_luv(c: Rgb): Luv = {
+    return xyz_to_luv_wp(rgb_to_xyz(c), white_point::d65());
+};
+
+fun[exp] luv_to_rgb(c: Luv): Rgb = {
+    return xyz_to_rgb(luv_to_xyz_wp(c, white_point::d65()));
+};
+
+fun[exp] luv_to_lchuv(c: Luv): Lchuv = {
+    var ch: flt = math::hypot2(c.u, c.v);
+    var[mut] h: flt = 0.0;
+    if (ch > 0.0000001) {
+        h = math::wrap_deg(math::rad_to_deg(.atan2(c.v, c.u)));
+    };
+    return { l = c.l, c = ch, h = h };
+};
+
+fun[exp] lchuv_to_luv(c: Lchuv): Luv = {
+    var hr: flt = math::deg_to_rad(c.h);
+    return { l = c.l, u = c.c * .cos(hr), v = c.c * .sin(hr) };
+};
+
+fun[exp] (Luv)to_srgb_vec(): math::Vec3 = { return luv_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Luv)in_gamut(): bol = {
+    if (self.l != self.l or self.u != self.u or self.v != self.v) { return false; };
+    if (self.l < 0.0 or self.l > 100.0001) { return false; };
+    if (self.l <= 0.000000000001) {
+        return math::abs_flt(self.u) <= 0.000001 and math::abs_flt(self.v) <= 0.000001;
+    };
+    var wp: white_point::WhitePoint = white_point::d65();
+    var wdenom: flt = wp.x + (15.0 * wp.y) + (3.0 * wp.z);
+    var vr: flt = (9.0 * wp.y) / wdenom;
+    var vp: flt = (self.v / (13.0 * self.l)) + vr;
+    if (vp <= 0.000000000001) { return false; };
+    return luv_to_rgb(self).in_gamut();
+};
+fun[exp] (Lchuv)to_srgb_vec(): math::Vec3 = { return luv_to_rgb(lchuv_to_luv(self)).to_srgb_vec(); };
+fun[exp] (Lchuv)in_gamut(): bol = {
+    return self.c >= 0.0 and self.h == self.h and (self.h - self.h) == 0.0
+    and lchuv_to_luv(self).in_gamut();
+};
+
+fun[exp] rgb_to_lchuv(c: Rgb): Lchuv = { return luv_to_lchuv(rgb_to_luv(c)); };
+fun[exp] lchuv_to_rgb(c: Lchuv): Rgb = { return luv_to_rgb(lchuv_to_luv(c)); };

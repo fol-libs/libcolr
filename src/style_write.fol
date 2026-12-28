@@ -1,0 +1,447 @@
+// Zero-alloc vec[u8] SGR + OSC 44xxx serializers and minimal per-cell delta renderer.
+
+fun effective_ns_slot(slot: u8): int = {
+    if (slot == NS_NONE) { return 0; };
+    var v: int = math::from_u8(slot);
+    if (not ns_slot_valid(v)) { return 0; };
+    return v;
+};
+
+fun effective_ul_style(u: u8): u8 = {
+    var v: int = math::from_u8(u);
+    if (v >= 1 and v <= 5) { return u; };
+    return UL_OFF;
+};
+
+fun effective_opacity(op: u8): int = {
+    if (op == OPACITY_UNSET) { return 100; };
+    return math::from_u8(op);
+};
+
+// Resolve Style's fg/bg/ul against a local NamespacePalette when terminal lacks OSC 44100.
+fun[exp] style_resolve_ns(st[bor]: Style, pal[bor]: NamespacePalette): Style = {
+    var[mut] out: Style = st;
+    if (out.ns_slot != NS_NONE and math::from_u8(out.ns_slot) == pal.slot) {
+        out.fg = ns_palette_resolve_color(pal, out.fg, false);
+        out.bg = ns_palette_resolve_color(pal, out.bg, true);
+        if (not color_is_default([bor]out.ul) or color_has_tone([bor]out.ul)) {
+            out.ul = ns_palette_resolve_color(pal, out.ul, false);
+        };
+        out.ns_slot = NS_NONE;
+    };
+    return out;
+};
+
+fun policy_emits_inline_tone(pol[bor]: ColorPolicy): bol = {
+    if (pol.sgr_mode == SGR_LEGACY) { return false; };
+    if (caps_has_tones([bor]pol.caps)) { return true; };
+    if (pol.profile == PROFILE_ANSI16) { return false; };
+    return pol.tone_fallback == TONE_FALLBACK_COLON;
+};
+
+// Write one SGR color parameter (fg=38/30/90/39, bg=48/40/100/49, ul=58/59) without surrounding CSI/m.
+pro write_sgr_color_param_ex(
+    w[mut, bor]: vec[u8],
+    col_in[bor]: Color,
+    is_bg: bol,
+    is_ul: bol,
+    pol[bor]: ColorPolicy,
+    workarounds: bol,
+): non = {
+    var[mut] col: Color = col_in;
+    var tone_1: int = math::from_u16(col.tone);
+    var has_44105: bol = caps_has_tones([bor]pol.caps);
+    var[mut] emit_tone: bol = tone_1 > 0 and policy_emits_inline_tone(pol);
+
+    // Bake tone onto RGB before profile downgrade, or onto indexed colors under TONE_FALLBACK_BAKE_RGB.
+    if (tone_1 > 0 and col.kind == KIND_RGB) {
+        col = col.bake_tone();
+        emit_tone = false;
+    } else if (tone_1 > 0 and not emit_tone and pol.tone_fallback == TONE_FALLBACK_BAKE_RGB and col.kind == KIND_INDEX) {
+        col = col.bake_tone();
+        emit_tone = false;
+    };
+
+    if (col.kind == KIND_DEFAULT) {
+        var[mut] def_code: int = 39;
+        if (is_bg) { def_code = 49; };
+        if (is_ul) { def_code = 59; };
+        if (emit_tone and has_44105) {
+            write_sgr_toned_default(w, def_code, tone_1 - 1, col.tone_mode);
+        } else {
+            buf_push_uint(w, def_code);
+        };
+        return;
+    };
+
+    var ext_code: int = 38;
+    if (is_bg) { ext_code = 48; };
+    if (is_ul) { ext_code = 58; };
+
+    if (col.kind == KIND_RGB) {
+        if (pol.profile == PROFILE_ANSI16) {
+            if (is_ul) {
+                buf_push_str(w, "59");
+                return;
+            };
+            var idx16: int = math::from_u8(color_to_ansi16(col));
+            var base16: int = 30;
+            if (is_bg) { base16 = 40; };
+            if (idx16 >= 8) {
+                buf_push_uint(w, base16 + 60 + (idx16 - 8));
+            } else {
+                buf_push_uint(w, base16 + idx16);
+            };
+            return;
+        };
+        if (pol.profile == PROFILE_ANSI256) {
+            var idx256: int = math::from_u8(rgb8_to_ansi256_fast({ r = col.r, g = col.g, b = col.b }));
+            if (pol.sgr_mode == SGR_LEGACY) {
+                buf_push_uint(w, ext_code);
+                buf_push_str(w, ";5;");
+                buf_push_uint(w, idx256);
+            } else {
+                buf_push_uint(w, ext_code);
+                buf_push_str(w, ":5:");
+                buf_push_uint(w, idx256);
+            };
+            return;
+        };
+        buf_push_uint(w, ext_code);
+        if (pol.sgr_mode == SGR_LEGACY and not (is_ul and workarounds)) {
+            buf_push_str(w, ";2;");
+            buf_push_uint(w, math::from_u8(col.r));
+            buf_push_byte(w, 59);
+            buf_push_uint(w, math::from_u8(col.g));
+            buf_push_byte(w, 59);
+            buf_push_uint(w, math::from_u8(col.b));
+        } else {
+            buf_push_str(w, ":2::");
+            buf_push_uint(w, math::from_u8(col.r));
+            buf_push_byte(w, 58);
+            buf_push_uint(w, math::from_u8(col.g));
+            buf_push_byte(w, 58);
+            buf_push_uint(w, math::from_u8(col.b));
+        };
+        return;
+    };
+
+    // KIND_INDEX (0..255)
+    var[mut] idx: int = math::from_u8(col.r);
+    if (pol.profile == PROFILE_ANSI16) {
+        if (is_ul) {
+            buf_push_str(w, "59");
+            return;
+        };
+        if (idx >= 16) {
+            idx = math::from_u8(color_to_ansi16(col));
+        };
+    };
+    if (emit_tone) {
+        if (has_44105 and idx < 16 and not is_ul) {
+            var base_c: int = 30;
+            if (is_bg) { base_c = 40; };
+            var code: int = base_c + idx;
+            if (idx >= 8) { code = base_c + 60 + (idx - 8); };
+            write_sgr_toned_default(w, code, tone_1 - 1, col.tone_mode);
+        } else {
+            write_sgr_toned_index(w, ext_code, idx, tone_1 - 1, col.tone_mode);
+        };
+        return;
+    };
+    if (idx < 16 and not is_ul) {
+        var base_c: int = 30;
+        if (is_bg) { base_c = 40; };
+        if (idx >= 8) {
+            buf_push_uint(w, base_c + 60 + (idx - 8));
+        } else {
+            buf_push_uint(w, base_c + idx);
+        };
+        return;
+    };
+    buf_push_uint(w, ext_code);
+    if (pol.sgr_mode == SGR_LEGACY) {
+        buf_push_str(w, ";5;");
+    } else {
+        buf_push_str(w, ":5:");
+    };
+    buf_push_uint(w, idx);
+    return;
+};
+
+pro[exp] write_fg(w[mut, bor]: vec[u8], col[bor]: Color, pol[bor]: ColorPolicy): non = {
+    if (not pol.enabled or pol.profile == PROFILE_NONE) { return; };
+    buf_push_str(w, "\e[");
+    write_sgr_color_param_ex(w, col, false, false, pol, false);
+    buf_push_byte(w, 109);
+    return;
+};
+
+pro[exp] write_bg(w[mut, bor]: vec[u8], col[bor]: Color, pol[bor]: ColorPolicy): non = {
+    if (not pol.enabled or pol.profile == PROFILE_NONE) { return; };
+    buf_push_str(w, "\e[");
+    write_sgr_color_param_ex(w, col, true, false, pol, false);
+    buf_push_byte(w, 109);
+    return;
+};
+
+pro[exp] write_ul_color_opts(w[mut, bor]: vec[u8], col[bor]: Color, pol[bor]: ColorPolicy, workarounds: bol): non = {
+    if (not pol.enabled or pol.profile == PROFILE_NONE or pol.profile == PROFILE_ANSI16) { return; };
+    buf_push_str(w, "\e[");
+    write_sgr_color_param_ex(w, col, false, true, pol, workarounds);
+    buf_push_byte(w, 109);
+    return;
+};
+
+pro[exp] write_ul_color(w[mut, bor]: vec[u8], col[bor]: Color, pol[bor]: ColorPolicy): non = {
+    write_ul_color_opts(w, col, pol, false);
+    return;
+};
+
+pro[exp] write_ul(w[mut, bor]: vec[u8], col[bor]: Color, pol[bor]: ColorPolicy): non = {
+    write_ul_color(w, col, pol);
+    return;
+};
+
+pro[exp] write_ul_style(w[mut, bor]: vec[u8], ul_style: u8): non = {
+    var eff: u8 = effective_ul_style(ul_style);
+    if (eff == UL_OFF) { buf_push_str(w, "\e[24m"); }
+    else if (eff == UL_SINGLE) { buf_push_str(w, "\e[4m"); }
+    else if (eff == UL_DOUBLE) { buf_push_str(w, "\e[4:2m"); }
+    else if (eff == UL_CURLY) { buf_push_str(w, "\e[4:3m"); }
+    else if (eff == UL_DOTTED) { buf_push_str(w, "\e[4:4m"); }
+    else if (eff == UL_DASHED) { buf_push_str(w, "\e[4:5m"); };
+    return;
+};
+
+fun color_sgr_eq_pol(a[bor]: Color, b[bor]: Color, pol[bor]: ColorPolicy): bol = {
+    var emit_t: bol = policy_emits_inline_tone(pol);
+    var has_t: bol = caps_has_tones([bor]pol.caps) and emit_t;
+    if (a.kind != b.kind) { return false; };
+    if (a.kind == KIND_DEFAULT) {
+        if (not has_t) { return true; };
+        return a.tone == b.tone and (math::from_u16(a.tone) == 0 or a.tone_mode == b.tone_mode);
+    };
+    if (a.kind == KIND_INDEX) {
+        if (a.r != b.r) { return false; };
+        if (not emit_t and pol.tone_fallback != TONE_FALLBACK_BAKE_RGB) { return true; };
+        return a.tone == b.tone and (math::from_u16(a.tone) == 0 or a.tone_mode == b.tone_mode);
+    };
+    return color_sgr_eq(a, b);
+};
+
+// Write combined SGR sequence for a full Style.
+pro[exp] write_style_sgr(w[mut, bor]: vec[u8], st[bor]: Style, pol[bor]: ColorPolicy): non = {
+    if (not pol.enabled or pol.profile == PROFILE_NONE) { return; };
+    var has_t: bol = caps_has_tones([bor]pol.caps) and policy_emits_inline_tone(pol);
+    var has_fg: bol = not color_is_default([bor]st.fg) or (color_has_tone([bor]st.fg) and has_t);
+    var has_bg: bol = not color_is_default([bor]st.bg) or (color_has_tone([bor]st.bg) and has_t);
+    var has_ul_c: bol = (not color_is_default([bor]st.ul) or (color_has_tone([bor]st.ul) and has_t))
+    and pol.profile != PROFILE_ANSI16;
+    var ul_s: int = math::from_u8(effective_ul_style(st.ul_style));
+    var has_ul_s: bol = ul_s >= 1 and ul_s <= 5;
+    var known_attrs: int = .bit_and(math::from_u16(st.attrs), 0x01FF);
+    if (known_attrs == 0 and not has_fg and not has_bg and not has_ul_c and not has_ul_s) {
+        return;
+    };
+    buf_push_str(w, "\e[");
+    var[mut] first: bol = true;
+    if (style_has(st, ATTR_BOLD)) { buf_push_byte(w, 49); first = false; };
+    if (style_has(st, ATTR_DIM)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 50); first = false; };
+    if (style_has(st, ATTR_ITALIC)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 51); first = false; };
+    if (has_ul_s) {
+        if (not first) { buf_push_byte(w, 59); };
+        if (st.ul_style == UL_SINGLE) { buf_push_byte(w, 52); }
+        else { buf_push_str(w, "4:"); buf_push_uint(w, ul_s); };
+        first = false;
+    };
+    if (style_has(st, ATTR_BLINK)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 53); first = false; };
+    if (style_has(st, ATTR_RAPID_BLINK)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 54); first = false; };
+    if (style_has(st, ATTR_REVERSE)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 55); first = false; };
+    if (style_has(st, ATTR_HIDDEN)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 56); first = false; };
+    if (style_has(st, ATTR_STRIKETHROUGH)) { if (not first) { buf_push_byte(w, 59); }; buf_push_byte(w, 57); first = false; };
+    if (style_has(st, ATTR_OVERLINE)) { if (not first) { buf_push_byte(w, 59); }; buf_push_str(w, "53"); first = false; };
+    if (has_fg) {
+        if (not first) { buf_push_byte(w, 59); };
+        write_sgr_color_param_ex(w, [bor]st.fg, false, false, pol, false);
+        first = false;
+    };
+    if (has_bg) {
+        if (not first) { buf_push_byte(w, 59); };
+        write_sgr_color_param_ex(w, [bor]st.bg, true, false, pol, false);
+        first = false;
+    };
+    if (has_ul_c) {
+        if (not first) { buf_push_byte(w, 59); };
+        write_sgr_color_param_ex(w, [bor]st.ul, false, true, pol, false);
+        first = false;
+    };
+    buf_push_byte(w, 109);
+    return;
+};
+
+pro[exp] write_style(w[mut, bor]: vec[u8], st[bor]: Style, pol[bor]: ColorPolicy): non = {
+    write_style_sgr(w, st, pol);
+    return;
+};
+
+// Zero-alloc per-cell diff writer with optional monochrome-under-NO_COLOR and legacy underline workarounds.
+pro[exp] write_style_delta_opts(
+    w[mut, bor]: vec[u8],
+    cur[bor]: Style,
+    next[bor]: Style,
+    pol[bor]: ColorPolicy,
+    monochrome_on_no_color: bol,
+    workarounds: bol,
+): non = {
+    var emit_colors: bol = pol.enabled and pol.profile != PROFILE_NONE;
+    if (not emit_colors and not monochrome_on_no_color) { return; };
+    if (style_eq(cur, next)) { return; };
+
+    if (emit_colors) {
+        // OSC 44100 Palette Namespace direct select.
+        var cur_ns: int = effective_ns_slot(cur.ns_slot);
+        var next_ns: int = effective_ns_slot(next.ns_slot);
+        if (cur_ns != next_ns and caps_has_palette_ns([bor]pol.caps)) {
+            write_ns_select(w, next_ns);
+        };
+
+        // OSC 44101 Per-Cell Opacity direct select.
+        var cur_fo: int = effective_opacity(cur.fg_opacity);
+        var next_fo: int = effective_opacity(next.fg_opacity);
+        var cur_bo: int = effective_opacity(cur.bg_opacity);
+        var next_bo: int = effective_opacity(next.bg_opacity);
+        if ((cur_fo != next_fo or cur_bo != next_bo) and caps_has_opacity([bor]pol.caps)) {
+            var[mut] fg_p: int = 0 - 1;
+            var[mut] bg_p: int = 0 - 1;
+            if (cur_fo != next_fo) { fg_p = next_fo; };
+            if (cur_bo != next_bo) { bg_p = next_bo; };
+            write_opacity_select(w, fg_p, bg_p);
+        };
+
+        // Foreground, background, and underline colors.
+        if (not color_sgr_eq_pol([bor]cur.fg, [bor]next.fg, pol)) {
+            buf_push_str(w, "\e[");
+            write_sgr_color_param_ex(w, [bor]next.fg, false, false, pol, workarounds);
+            buf_push_byte(w, 109);
+        };
+        if (not color_sgr_eq_pol([bor]cur.bg, [bor]next.bg, pol)) {
+            buf_push_str(w, "\e[");
+            write_sgr_color_param_ex(w, [bor]next.bg, true, false, pol, workarounds);
+            buf_push_byte(w, 109);
+        };
+        if (pol.profile != PROFILE_ANSI16 and not color_sgr_eq_pol([bor]cur.ul, [bor]next.ul, pol)) {
+            buf_push_str(w, "\e[");
+            write_sgr_color_param_ex(w, [bor]next.ul, false, true, pol, workarounds);
+            buf_push_byte(w, 109);
+        };
+    };
+
+    var cur_ul: u8 = effective_ul_style(cur.ul_style);
+    var next_ul: u8 = effective_ul_style(next.ul_style);
+    if (cur_ul != next_ul) {
+        write_ul_style(w, next_ul);
+    };
+
+    // Bold and dim attributes (SGR 1/2/22).
+    var cb: bol = style_has(cur, ATTR_BOLD);
+    var nb: bol = style_has(next, ATTR_BOLD);
+    var cd: bol = style_has(cur, ATTR_DIM);
+    var nd: bol = style_has(next, ATTR_DIM);
+    if ((cb and not nb) or (cd and not nd)) {
+        buf_push_str(w, "\e[22m");
+        if (nb) { buf_push_str(w, "\e[1m"); };
+        if (nd) { buf_push_str(w, "\e[2m"); };
+    } else {
+        if (not cb and nb) { buf_push_str(w, "\e[1m"); };
+        if (not cd and nd) { buf_push_str(w, "\e[2m"); };
+    };
+    if (style_has(cur, ATTR_ITALIC) != style_has(next, ATTR_ITALIC)) {
+        if (style_has(next, ATTR_ITALIC)) { buf_push_str(w, "\e[3m"); } else { buf_push_str(w, "\e[23m"); };
+    };
+
+    // Blink and rapid-blink attributes (SGR 5/6/25).
+    var cbl: bol = style_has(cur, ATTR_BLINK);
+    var nbl: bol = style_has(next, ATTR_BLINK);
+    var crb: bol = style_has(cur, ATTR_RAPID_BLINK);
+    var nrb: bol = style_has(next, ATTR_RAPID_BLINK);
+    if ((cbl and not nbl) or (crb and not nrb)) {
+        buf_push_str(w, "\e[25m");
+        if (nbl) { buf_push_str(w, "\e[5m"); };
+        if (nrb) { buf_push_str(w, "\e[6m"); };
+    } else {
+        if (not cbl and nbl) { buf_push_str(w, "\e[5m"); };
+        if (not crb and nrb) { buf_push_str(w, "\e[6m"); };
+    };
+
+    if (style_has(cur, ATTR_REVERSE) != style_has(next, ATTR_REVERSE)) {
+        if (style_has(next, ATTR_REVERSE)) { buf_push_str(w, "\e[7m"); } else { buf_push_str(w, "\e[27m"); };
+    };
+    if (style_has(cur, ATTR_HIDDEN) != style_has(next, ATTR_HIDDEN)) {
+        if (style_has(next, ATTR_HIDDEN)) { buf_push_str(w, "\e[8m"); } else { buf_push_str(w, "\e[28m"); };
+    };
+    if (style_has(cur, ATTR_STRIKETHROUGH) != style_has(next, ATTR_STRIKETHROUGH)) {
+        if (style_has(next, ATTR_STRIKETHROUGH)) { buf_push_str(w, "\e[9m"); } else { buf_push_str(w, "\e[29m"); };
+    };
+    if (style_has(cur, ATTR_OVERLINE) != style_has(next, ATTR_OVERLINE)) {
+        if (style_has(next, ATTR_OVERLINE)) { buf_push_str(w, "\e[53m"); } else { buf_push_str(w, "\e[55m"); };
+    };
+    return;
+};
+
+pro[exp] write_style_delta(
+    w[mut, bor]: vec[u8],
+    cur[bor]: Style,
+    next[bor]: Style,
+    pol[bor]: ColorPolicy,
+): non = {
+    write_style_delta_opts(w, cur, next, pol, true, false);
+    return;
+};
+
+// String-producing wrappers over the zero-alloc writers.
+pro[exp] style_to_sgr_with(st[bor]: Style, pol[bor]: ColorPolicy): str = {
+    var[mut] w: vec[u8] = {};
+    write_style_sgr([mut, bor]w, st, pol);
+    return .str_from_bytes(w);
+};
+
+pro[exp] style_to_sgr(st[bor]: Style): str = {
+    var pol: ColorPolicy = policy_term_full();
+    return style_to_sgr_with(st, [bor]pol);
+};
+
+pro[exp] style_paint_with(st[bor]: Style, text: str, pol[bor]: ColorPolicy): str = {
+    if (not pol.enabled or pol.profile == PROFILE_NONE or style_is_plain(st)) {
+        return text;
+    };
+    var use_ns: bol = st.ns_slot != NS_NONE
+    and ns_slot_valid(math::from_u8(st.ns_slot))
+    and caps_has_palette_ns([bor]pol.caps);
+    var use_op: bol = (st.fg_opacity != OPACITY_UNSET or st.bg_opacity != OPACITY_UNSET) and caps_has_opacity([bor]pol.caps);
+    var sgr_open: str = style_to_sgr_with(st, pol);
+    var body: str = escape_inner_reset_sequences(text, sgr_open);
+
+    var[mut] out: str = "";
+    if (use_ns) { out = out + (ns_use(math::from_u8(st.ns_slot)) || ""); };
+    if (use_op) {
+        var[mut] fp: int = 0 - 1;
+        var[mut] bp: int = 0 - 1;
+        if (st.fg_opacity != OPACITY_UNSET) { fp = math::from_u8(st.fg_opacity); };
+        if (st.bg_opacity != OPACITY_UNSET) { bp = math::from_u8(st.bg_opacity); };
+        out = out + opacity_use(fp, bp);
+    };
+    if (.len(sgr_open) > 0) {
+        out = out + sgr_open + body + "\e[0m";
+    } else {
+        out = out + body;
+    };
+    if (use_op) { out = out + opacity_end(); };
+    if (use_ns) { out = out + ns_end(); };
+    return out;
+};
+
+pro[exp] style_paint(st[bor]: Style, text: str): str = {
+    var pol: ColorPolicy = detect_policy();
+    return style_paint_with(st, text, [bor]pol);
+};

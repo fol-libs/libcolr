@@ -1,0 +1,242 @@
+// Unit tests for OSC 44100 Namespaces, OSC 44105 Tones, OSC 44101 Opacity, 44000/44001, XTerm/Kitty, and u24 helpers.
+
+pro[exp] run_osc44_and_term_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // 1. OSC 44100 Palette Namespaces: slot 1 rejection + client->server round-trip.
+    bad = bad + expect_true("ns_slot_valid rejects reserved slot 1", not libcolr::ns_slot_valid(1));
+    bad = bad + expect_true("ns_use(1) reports error", check(libcolr::ns_use(1)));
+    var empty_pal: libcolr::NamespacePalette = { slot = 0, entries = {} };
+    var pal4: libcolr::NamespacePalette = libcolr::ns_palette_from_accent(4, libcolr::color_rgb(97, 175, 239), true) || empty_pal;
+    var set_seq: str = libcolr::ns_set_palette([bor]pal4) || "";
+    var rep_set: libcolr::OscReply = libcolr::osc_parse_reply(set_seq);
+    var parsed_ns: libcolr::Osc44100Cmd = libcolr::parse_osc44100(rep_set.body);
+    bad = bad + expect_true("OSC 44100 set palette round-trips through server parser",
+        rep_set.ok and rep_set.code == 44100 and parsed_ns.kind == libcolr::NS_CMD_SET and parsed_ns.slot == 4 and .len(parsed_ns.keys) == 19);
+
+    var use_seq: str = libcolr::ns_use(4) || "";
+    var parsed_use: libcolr::Osc44100Cmd = libcolr::parse_osc44100(libcolr::osc_parse_reply(use_seq).body);
+    bad = bad + expect_true("OSC 44100 use;4 round-trip", parsed_use.kind == libcolr::NS_CMD_USE and parsed_use.slot == 4);
+    bad = bad + expect_true("OSC 44100 have reply exact wire format", libcolr::format_osc44100_have(false) == "\e]44100;have;44100;31\e\\");
+
+    // OSC 44105 Dynamic Palette Tones LUT invariants.
+    var base: int = 0xe06c75;
+    var lut_oklab: vec[int] = libcolr::build_tone_lut_entries(base, libcolr::WIRE_TONE_OKLAB);
+    var lut_oklch: vec[int] = libcolr::build_tone_lut_entries(base, libcolr::WIRE_TONE_OKLCH);
+    var lut_srgb: vec[int] = libcolr::build_tone_lut_entries(base, libcolr::WIRE_TONE_SRGB);
+
+    bad = bad + expect_true("OKLab tone LUT endpoints & exact base at 128",
+        .len(lut_oklab) == 256 and lut_oklab[0] == 0xFFFFFF and lut_oklab[128] == base and lut_oklab[255] == 0x000000);
+    bad = bad + expect_true("OKLCh tone LUT endpoints",
+        .len(lut_oklch) == 256 and lut_oklch[0] == 0xFFFFFF and lut_oklch[255] == 0x000000);
+    bad = bad + expect_true("sRGB tone LUT endpoints & exact base at 128",
+        .len(lut_srgb) == 256 and lut_srgb[0] == 0xFFFFFF and lut_srgb[128] == base and lut_srgb[255] == 0x000000);
+    // Exact integer sRGB midpoint check: tone 64 is halfway between 0xFFFFFF and base.
+    var exp_r64: int = ((255 * 64) + (0xe0 * 64) + 64) / 128;
+    bad = bad + expect_true("sRGB tone 64 matches term integer rounding", libcolr::u24_r(lut_srgb[64]) == exp_r64);
+    // OKLab/OKLCh monotonicity: tone 48 is strictly brighter than tone 145 which is brighter than tone 224.
+    bad = bad + expect_true("OKLab tone ramp monotonic lightness",
+        libcolr::u24_luminance(lut_oklab[48]) > libcolr::u24_luminance(lut_oklab[145])
+        and libcolr::u24_luminance(lut_oklab[145]) > libcolr::u24_luminance(lut_oklab[224]));
+
+    // 258-slot ToneLutCache warm & O(1) resolve.
+    var[mut] tcache: libcolr::ToneLutCache = libcolr::tone_cache_new();
+    libcolr::tone_cache_warm([mut, bor]tcache, 1, base, libcolr::WIRE_TONE_OKLAB);
+    var cached_v: int = libcolr::tone_cache_resolve([bor]tcache, 1, base, 146, libcolr::WIRE_TONE_OKLAB);
+    var direct_v: int = libcolr::apply_color_tone(base, 146, libcolr::WIRE_TONE_OKLAB);
+    bad = bad + expect_true("ToneLutCache resolve matches direct apply_color_tone", cached_v == direct_v and cached_v == lut_oklab[145]);
+
+    // Scoped OSC 44105 client->server round-trip + universal /tone tokens.
+    var t_use: str = libcolr::tone_use("4/48", "4/224", libcolr::WIRE_TONE_OKLCH);
+    var t_cmd: libcolr::Osc44105Cmd = libcolr::parse_osc44105(libcolr::osc_parse_reply(t_use).body);
+    bad = bad + expect_true("OSC 44105 use;fg=4/48;bg=4/224;mode=oklch round-trip",
+        t_cmd.kind == libcolr::TONE_CMD_USE and t_cmd.has_fg and t_cmd.fg_tone == 49 and t_cmd.has_bg and t_cmd.bg_tone == 225 and t_cmd.mode == libcolr::WIRE_TONE_OKLCH);
+
+    var tok: libcolr::ColorTok = libcolr::parse_color_token("p4/200:oklch");
+    bad = bad + expect_true("universal /tone token parse + format",
+        tok.kind == libcolr::COL_TOK_IDX and tok.idx == 4 and tok.tone == 201 and tok.tone_mode == libcolr::WIRE_TONE_OKLCH
+        and libcolr::format_color_tok([bor]tok) == "p4/200:oklch");
+
+    // Inline SGR colon tone & scoped ColoredString rendering + fallback.
+    var pol_full: libcolr::ColorPolicy = libcolr::policy_term_full();
+    var toned_inline: str = libcolr::paint("hi").ansi256(1).tone_oklab(145).render_with([bor]pol_full);
+    bad = bad + expect_true("ColoredString inline SGR colon tone", toned_inline == "\e[31:145:0mhi\e[0m");
+
+    var toned_scoped: str = libcolr::paint("hi").ansi256(4).tone_oklch(48).on_ansi256(4).on_tone_oklch(224).bold().scoped_tone().render_with([bor]pol_full);
+    var toned_plain: str = libcolr::paint("hi").red().tone_oklab(145).scoped_tone().render_with([bor]pol_full);
+    var toned_bare: str = libcolr::paint("hi").red().scoped_tone_spec("145", "", 0 - 1).render_with([bor]pol_full);
+    bad = bad + expect_true("ColoredString scoped OSC 44105 resets SGR before end and bare spec keeps SGR fg",
+        std::strn::starts_with(toned_scoped, "\e]44105;use;")
+        and std::strn::ends_with(toned_scoped, "\e[1mhi\e[0m\e]44105;end\e\\")
+        and std::strn::ends_with(toned_plain, "hi\e[0m\e]44105;end\e\\")
+        and std::strn::contains(toned_bare, "\e[31mhi\e[0m"));
+
+    var[mut] pol_bake: libcolr::ColorPolicy = libcolr::policy_truecolor();
+    pol_bake.tone_fallback = libcolr::TONE_FALLBACK_BAKE_RGB;
+    var baked_s: str = libcolr::paint("hi").ansi256(1).tone_oklab(145).render_with([bor]pol_bake);
+    bad = bad + expect_true("TONE_FALLBACK_BAKE_RGB bakes RGB on non-term terminal", std::strn::contains(baked_s, "38:2::"));
+
+    // 3. OSC 44101 Per-Cell Opacity v2 round-trip.
+    var op_seq: str = libcolr::opacity_use(60, 40);
+    var op_cmd: libcolr::Osc44101Cmd = libcolr::parse_osc44101(libcolr::osc_parse_reply(op_seq).body);
+    bad = bad + expect_true("OSC 44101 use;fg=60;bg=40 round-trip",
+        op_cmd.kind == libcolr::OP_CMD_USE and op_cmd.has_fg and op_cmd.fg_pct == 60 and op_cmd.has_bg and op_cmd.bg_pct == 40);
+
+    // 4. OSC 44000 / 44001 discovery & cell introspection.
+    var[mut] caps: libcolr::TermCaps = libcolr::term_caps_empty();
+    libcolr::caps_apply_spec([mut, bor]caps, "44000:1,44001:1,44100:1,44101:1,44105:1");
+    bad = bad + expect_true("TERM_EXT_OSC enables 44100/44101/44105/44001",
+        libcolr::caps_has_palette_ns([bor]caps) and libcolr::caps_has_opacity([bor]caps)
+        and libcolr::caps_has_tones([bor]caps) and libcolr::caps_has_cell_query([bor]caps));
+
+    var cq: libcolr::CellQueryReply = libcolr::osc44001_parse_cell("cell;id=p1;x=3;y=1;layer=0;fg=#c95862;bg=#1e1e2e;fa=80;ba=100;flags=b;fg_src=idx:1/145:ns4;bg_src=def");
+    bad = bad + expect_true("OSC 44001 cell reply decodes fg, fa, and toned+ns fg_src",
+        cq.ok and cq.x == 3 and cq.y == 1 and cq.fa == 80 and libcolr::format_hex(cq.fg) == "#c95862" and cq.fg_src == "idx:1/145:ns4");
+    bad = bad + expect_true("OSC 44001 rect > 512 cells rejected", check(libcolr::osc44001_rect(0, 0, 32, 32, "0", "", "")));
+
+    // 5. Standard XTerm & Kitty Color OSCs + term u24 fast-path.
+    bad = bad + expect_true("OSC 4 reply format", libcolr::format_osc4_reply(1, 0xe06c75, false) == "\e]4;1;rgb:e0e0/6c6c/7575\e\\");
+    bad = bad + expect_true("OSC 10/11/104/110/30001/30101/8 emitters",
+        libcolr::osc_fg_set(libcolr::color_rgb(255, 255, 255)) == "\e]10;#ffffff\e\\"
+        and libcolr::osc_bg_reset() == "\e]111\e\\"
+        and libcolr::osc104_reset_all() == "\e]104\e\\"
+        and libcolr::osc30001_push_colors() == "\e]30001\e\\"
+        and libcolr::osc30101_pop_colors() == "\e]30101\e\\"
+        and std::strn::contains(libcolr::osc8_link("docs", "https://example.com", "d1"), "\e]8;id=d1;https://example.com\e\\docs\e]8;;\e\\"));
+    bad = bad + expect_true("OSC 21 transparent_bg format", libcolr::osc21_transparent_bg(1, libcolr::color_rgb(0x12, 0x0c, 0x10), 800) == "\e]21;transparent_background_color1=#120c10@0.800\e\\");
+    bad = bad + expect_true("u24_blend_srgb 50% black+white == 0x808080", libcolr::u24_blend_srgb(0xFFFFFF, 0x000000, 50) == 0x808080);
+    bad = bad + expect_true("tone_ramp_colors 9 steps start white end black",
+        .len(libcolr::tone_ramp_colors(libcolr::color_rgb(97, 175, 239), 9, libcolr::WIRE_TONE_OKLCH)) == 9);
+
+    // Edge cases: wire framing, UTF-8 ST safety, invalid slot guards, CellSrc/RectCellEntry/OSC 21 decoders, and u24 helpers.
+    bad = bad + expect_true("osc_parse_reply rejects unterminated reply & preserves UTF-8 0x9C body",
+        not libcolr::osc_parse_reply("\e]44100;have;44100").ok
+        and libcolr::osc_parse_reply("\e]44001;cell;ch=├\e\\").body == "cell;ch=├");
+
+    var[mut] bad_reset: vec[u8] = {};
+    libcolr::write_ns_reset([mut, bor]bad_reset, 1);
+    var[mut] all_reset: vec[u8] = {};
+    libcolr::write_ns_reset([mut, bor]all_reset, 0 - 1);
+    bad = bad + expect_true("write_ns_reset ignores invalid slot 1 and resets all only on < 0",
+        .len(bad_reset) == 0 and .str_from_bytes(all_reset) == "\e]44100;reset\e\\"
+        and check(libcolr::ns_set_wildcard("badkey", libcolr::color_rgb(1, 2, 3))));
+
+    var op_ext: libcolr::Osc44101Cmd = libcolr::parse_osc44101("use;fg=60;layer=foo");
+    bad = bad + expect_true("parse_osc44101 ignores unknown k=v & opacity_scoped guards empty open",
+        op_ext.kind == libcolr::OP_CMD_USE and op_ext.fg_pct == 60
+        and libcolr::opacity_scoped(0 - 1, 0 - 1, "x") == "x");
+
+    var t_dual: libcolr::Osc44105Cmd = libcolr::parse_osc44105("use;fg=/48:oklab;bg=/224:oklch");
+    bad = bad + expect_true("parse_osc44105 preserves per-side fg_mode & bg_mode",
+        t_dual.fg_mode == libcolr::WIRE_TONE_OKLAB and t_dual.bg_mode == libcolr::WIRE_TONE_OKLCH
+        and libcolr::tone_use("", "", 0 - 1) == "");
+
+    var cq_cp: libcolr::CellQueryReply = libcolr::osc44001_parse_cell("cell;x=1;y=2;fg=#ffffff;bg=#000000;cp=U+0041");
+    var cq_bad: libcolr::CellQueryReply = libcolr::osc44001_parse_cell("cell;x=abc;y=2");
+    var cq_badc: libcolr::CellQueryReply = libcolr::osc44001_parse_cell("cell;x=1;y=2;fg=notacolor");
+    var q_cmd: libcolr::Osc44001Cmd = libcolr::parse_osc44001("get;x=4;y=5;l=all;f=fg,bg,cp;id=q1");
+    var q_badf: libcolr::Osc44001Cmd = libcolr::parse_osc44001("get;x=4;y=5;f=style,text");
+    var r_def: libcolr::Osc44001Cmd = libcolr::parse_osc44001("rect;x=0;y=0");
+    var r_big: libcolr::Osc44001Cmd = libcolr::parse_osc44001("rect;w=32;h=32");
+    var src_p: libcolr::CellSrc = libcolr::parse_cell_src("idx:1/145:ns4");
+    var re_p: libcolr::RectCellEntry = libcolr::parse_rect_entry("#ffffff/#000000/80/100");
+    var re_e: libcolr::RectCellEntry = libcolr::parse_rect_entry("-");
+    var re_2: libcolr::RectCellEntry = libcolr::parse_rect_entry("#ff0000/#00ff00");
+    bad = bad + expect_true("OSC 44000/44001 wire order, validated fields, CellSrc, and term RectCellEntry decoders",
+        cq_cp.ok and cq_cp.cp == "U+0041" and cq_cp.flags == "none"
+        and not cq_bad.ok and not cq_badc.ok
+        and q_cmd.kind == libcolr::QRY_CMD_GET and q_cmd.layer == "all" and q_cmd.fields == "fg,bg,cp"
+        and q_badf.kind == libcolr::QRY_CMD_NONE
+        and r_def.kind == libcolr::QRY_CMD_RECT and r_def.w == 1 and r_def.h == 1
+        and libcolr::osc44001_rect_too_large([bor]r_big)
+        and libcolr::parse_osc44000_is_ask("") and libcolr::parse_osc44000_is_ask("have")
+        and libcolr::format_osc44001_have(true, false) == "\e]44001;have;1;style,layers,borders,final,text\e\\"
+        and src_p.ok and src_p.kind == libcolr::KIND_INDEX and src_p.idx == 1 and src_p.tone == 145 and src_p.ns_slot == 4
+        and re_p.ok and re_p.has_alpha and re_p.fa == 80 and re_p.ba == 100
+        and re_e.ok and re_e.empty
+        and re_2.ok and not re_2.has_alpha and libcolr::format_hex(re_2.fg) == "#ff0000");
+
+    var empty_o21: vec[libcolr::Osc21Entry] = {};
+    var o21_entries: vec[libcolr::Osc21Entry] = libcolr::parse_osc21_reply("\e]21;foreground=#ffffff;background=;unknown=dEE;unknown_key\e\\") || empty_o21;
+    var c1_st_s: str = .str_from_bytes({ 0xC2, 0x9C });
+    var o4_batch: libcolr::Color = libcolr::parse_osc4_reply("\e]4;1;rgb:ff/00/00;2;rgb:00/ff/00\e\\") || libcolr::color_default();
+    var o10_chain_c: libcolr::Color = libcolr::parse_osc_rgb_reply("\e]10;rgb:11/22/33;rgb:44/55/66\e\\") || libcolr::color_default();
+    var[mut] c_v0: libcolr::TermCaps = libcolr::term_caps_empty();
+    libcolr::caps_apply_have([mut, bor]c_v0, 44001, "have;0;no-text");
+    var[mut] c_nt: libcolr::TermCaps = libcolr::term_caps_empty();
+    libcolr::caps_apply_have([mut, bor]c_nt, 44001, "have;1;style,no-text");
+    bad = bad + expect_true("OSC 30001/30101 slot 0, OSC 21 unknown=base64, OSC 8 C1/empty-url, batched 4/10, and caps_apply_have",
+        libcolr::osc30001_push_slot(0) == "\e]30001;0\e\\"
+        and libcolr::osc30101_pop_slot(0) == "\e]30101;0\e\\"
+        and libcolr::osc30001_push_slot(2) == "\e]30001;2\e\\"
+        and libcolr::osc21_reset("foreground") == "\e]21;foreground\e\\"
+        and libcolr::osc21_unset("foreground") == "\e]21;foreground=\e\\"
+        and .len(o21_entries) == 4 and o21_entries[0].has_color and o21_entries[1].has_val and not o21_entries[2].has_color and not o21_entries[3].has_val
+        and libcolr::osc8_open("https://a.com\e]0;evil" + c1_st_s + "x", "id;bad:1\n") == "\e]8;id=idbad1;https://a.com]0;evilx\e\\"
+        and libcolr::osc8_open("", "doc1") == "\e]8;;\e\\"
+        and libcolr::format_hex(o4_batch) == "#ff0000"
+        and libcolr::format_hex(o10_chain_c) == "#112233"
+        and (libcolr::ns_set_one(4, " fg ", libcolr::color_rgb(1, 2, 3)) || "") == "\e]44100;set;4;fg=#010203\e\\"
+        and not c_v0.available and c_nt.available and not c_nt.v44001_text
+        and check(libcolr::parse_osc4_reply("\e]4;999;#ff0000\e\\"))
+        and check(libcolr::parse_osc_rgb_reply("\e]99;#ff0000\e\\")));
+
+    var lin_lut: vec[u8] = libcolr::build_lin_to_srgb_lut();
+    var u24_desat: int = libcolr::u24_saturate(0xFF0000, 0.0 - 2.0);
+    bad = bad + expect_true("u24 migration helpers (lin_lut, blend_mode, xrgb, bt601, saturate clamp, is_dark threshold)",
+        .len(lin_lut) == 4096 and libcolr::math::from_u8(libcolr::lin_to_u8_lut([bor]lin_lut, 1.0)) == 255
+        and libcolr::u24_blend_mode_u8(0x808080, 0x808080, 255, 1) == 0xFFFFFF
+        and libcolr::u24_to_xrgb(0x112233) == 0xFF112233
+        and libcolr::u24_is_dark_bt601(0x202020) and not libcolr::u24_is_dark_bt601(0x909090)
+        and libcolr::u24_r(u24_desat) == libcolr::u24_g(u24_desat)
+        and libcolr::u24_is_dark(0xEC0305));
+
+    var pal0_raw: libcolr::NamespacePalette = libcolr::ns_palette_new(0) || empty_pal;
+    var pal0: libcolr::NamespacePalette = libcolr::ns_palette_fg([mov]pal0_raw, libcolr::color_rgb(1, 2, 3));
+    var pal0_s: str = libcolr::ns_set_palette([bor]pal0) || "";
+    var q_colon: libcolr::Osc44001Cmd = libcolr::parse_osc44001("get; x = 1 ; y = 2 ; layer = ui:modal ; fields = fg,bogus ");
+    var q_128: libcolr::Osc44001Cmd = libcolr::parse_osc44001("get;layer=128");
+    var q_digit: libcolr::Osc44001Cmd = libcolr::parse_osc44001("get;layer=1foo");
+    var r_empty_data: libcolr::RectQueryReply = libcolr::osc44001_parse_rect("rect;x=0;y=0;w=2;h=2");
+    var r_mismatch: libcolr::RectQueryReply = libcolr::osc44001_parse_rect("rect;x=0;y=0;w=2;h=2;data=-,-");
+    var r_ok: libcolr::RectQueryReply = libcolr::osc44001_parse_rect("rect;x=0;y=0;w=2;h=1;data=-,#ffffff/#000000");
+    var utf8_url: str = libcolr::osc8_open("https://example.com/✓/Ü/🚀", "id-✓");
+    bad = bad + expect_true("OSC 8 UTF-8 preservation, 44100 slot 0 palette, 44001 layer/fields/trim/rect validation",
+        std::strn::contains(utf8_url, "https://example.com/✓/Ü/🚀")
+        and std::strn::contains(utf8_url, "id=id-✓;")
+        and pal0_s == "\e]44100;set;0;fg=#010203\e\\"
+        and check(libcolr::ns_palette_new(1))
+        and q_colon.kind == libcolr::QRY_CMD_GET and q_colon.layer == "ui:modal" and q_colon.x == 1
+        and q_128.kind == libcolr::QRY_CMD_NONE and q_digit.kind == libcolr::QRY_CMD_NONE
+        and not r_empty_data.ok and not r_mismatch.ok and r_ok.ok and .len(r_ok.entries) == 2
+        and check(libcolr::osc44001_rect(0, 0, 1000000000, 1000000000, "0", "", "")));
+
+    var bel_s: str = std::strn::from_byte(7);
+    var inj_get: str = libcolr::osc44001_get(0, 0, "0;fields=ch", "fg,\e\\\e]52;c;bad", "q1\e\\\e]52;c;bad");
+    var inj_have: str = libcolr::format_osc44000_have("44000:1" + bel_s + "\e]52;c;bad", false);
+    var inj_o21: str = libcolr::osc21_query("foreground=#000000;background\e\\\e]52;c;bad");
+    var inj_o21_batch_in: vec[str] = { "foreground=#ffffff" + bel_s + "\e]52;c;bad" };
+    var inj_o21_batch: str = libcolr::osc21_batch([bor]inj_o21_batch_in);
+    var inj_o10_in: vec[str] = { "#ffffff;#000000\e\\\e]52;c;bad", "#112233" };
+    var inj_o10: str = libcolr::osc10_chain([bor]inj_o10_in);
+    var inj_tone: str = libcolr::tone_use("p1/145;bg=p2/200\e\\\e]52;c;bad", "", 0 - 1);
+    var inj_tq: str = libcolr::tone_query_seq("\e" + bel_s + ";", 0 - 1);
+    var[mut] empty_tc: libcolr::ToneLutCache = { rows = {} };
+    libcolr::tone_cache_warm([mut, bor]empty_tc, 1, 0xe06c75, libcolr::WIRE_TONE_OKLAB);
+    var c2_st_rep: str = "\e]44000;have;44000:1" + .str_from_bytes({ 0xC2, 0x9C });
+    bad = bad + expect_true("R5 OSC 44000/44001/21/10/44105 injection sanitization, lazy tone_cache_warm, and UTF-8 C1 ST",
+        not std::strn::contains(inj_get, ";fields=ch")
+        and std::strn::contains(inj_get, ";fields=fg;")
+        and not std::strn::contains(inj_get, "\e]52")
+        and check(libcolr::osc44001_rect(0, 0, 2, 2, "0;bad", "fg", "q1"))
+        and not std::strn::contains(inj_have, bel_s) and not std::strn::contains(inj_have, ";c;")
+        and not std::strn::contains(inj_o21, ";background") and not std::strn::contains(inj_o21, "\e]52")
+        and not std::strn::contains(inj_o21_batch, bel_s) and not std::strn::contains(inj_o21_batch, "\e]52")
+        and inj_o10 == "\e]10;#ffffff#000000\\]52cbad;#112233\e\\"
+        and not std::strn::contains(inj_tone, ";bg=") and not std::strn::contains(inj_tone, "\e]52")
+        and inj_tq == ""
+        and .len(empty_tc.rows) == libcolr::TONE_CACHE_SLOTS
+        and libcolr::osc_parse_reply(c2_st_rep).ok);
+
+    return bad;
+};

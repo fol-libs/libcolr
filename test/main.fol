@@ -1,0 +1,30 @@
+use std: pkg = {"std"};
+use libcolr: loc = {"../src"};
+
+pro[] expect_true(label: str, ok: bol): int = {
+    if (ok) {
+        var _o: str = std::io::echo_str("ok   " + label);
+        return 0;
+    };
+    var _e: str = std::io::echo_str("FAIL " + label);
+    return 1;
+};
+
+pro[] main(): int = {
+    var[mut] bad: int = 0;
+
+    bad = bad + expect_true("version constant is non-empty", .len(libcolr::VERSION) > 0);
+    var a_col = libcolr::alpha_new(libcolr::color_rgb(51, 102, 204), 0.5);
+    var a_rgb = libcolr::alpha_new(libcolr::model::rgb_new(0.2, 0.4, 0.8), 0.5);
+    bad = bad + expect_true("single canonical generic Alpha[C] holds color & alpha",
+        libcolr::math::from_u8(a_col.color.b) == 204 and approx(a_col.alpha, 0.5, 0.0001)
+        and approx(a_rgb.color.b, 0.8, 0.0001) and approx(a_rgb.alpha, 0.5, 0.0001));
+
+    bad = bad + run_math_and_models_tests();
+    bad = bad + run_pastel_ops_tests();
+    bad = bad + run_colored_and_diff_tests();
+    bad = bad + run_osc44_and_term_tests();
+
+    var _f: str = std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
+    return bad;
+};

@@ -1,0 +1,325 @@
+// Standard XTerm and Kitty color OSCs (4/104, 10..19/110..119, 21, 30001/30101, 8).
+
+// --- OSC 4 / 104: 256-color palette ---
+
+fun[exp] osc4_set(idx: int, c: Color): str = {
+    return osc_emit(4, std::fmt::int_to_str(math::clamp_int(idx, 0, 255)) + ";" + format_hex(c));
+};
+
+fun[exp] osc4_set_multi(indices[bor]: vec[int], colors[bor]: vec[Color]): str = {
+    var n: int = .min(.len(indices), .len(colors));
+    if (n <= 0) { return ""; };
+    var[mut] body: str = "";
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (i > 0) { body = body + ";"; };
+        body = body + std::fmt::int_to_str(math::clamp_int(indices[i], 0, 255)) + ";" + format_hex(colors[i]);
+        i = i + 1;
+    };
+    return osc_emit(4, body);
+};
+
+fun[exp] osc4_query(idx: int): str = {
+    return osc_emit(4, std::fmt::int_to_str(math::clamp_int(idx, 0, 255)) + ";?");
+};
+
+fun[exp] osc104_reset(idx: int): str = {
+    return osc_emit(104, std::fmt::int_to_str(math::clamp_int(idx, 0, 255)));
+};
+
+fun[exp] osc104_reset_multi(indices[bor]: vec[int]): str = {
+    var n: int = .len(indices);
+    if (n <= 0) { return ""; };
+    var[mut] body: str = "";
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (i > 0) { body = body + ";"; };
+        body = body + std::fmt::int_to_str(math::clamp_int(indices[i], 0, 255));
+        i = i + 1;
+    };
+    return osc_emit(104, body);
+};
+
+fun[exp] osc104_reset_all(): str = {
+    return "\e]104\e\\";
+};
+
+fun[exp] format_osc4_reply(idx: int, rgb: int, use_bel: bol): str = {
+    return osc_emit_term(4, std::fmt::int_to_str(idx) + ";" + format_u24_x11(rgb), use_bel);
+};
+
+fun[exp] parse_osc4_reply(raw: str): Color / str = {
+    var rep: OscReply = osc_parse_reply(raw);
+    if (not rep.ok or rep.code != 4) { report "not an OSC 4 reply"; };
+    var parts: vec[str] = std::strn::split(rep.body, ";");
+    if (.len(parts) < 2) { report "malformed OSC 4 body"; };
+    var idx: int = parse_uint_strict(std::strn::trim(parts[0]));
+    if (idx < 0 or idx > 255) { report "invalid OSC 4 palette index"; };
+    var c: Color = parse_color(parts[1]) || report;
+    return c;
+};
+
+// --- OSC 10/11/12/17/19 & 110..119: default fg/bg/cursor/selection ---
+
+fun[exp] osc_fg_set(c: Color): str = { return osc_emit(10, format_hex(c)); };
+fun[exp] osc_fg_query(): str = { return osc_emit(10, "?"); };
+fun[exp] osc_fg_reset(): str = { return "\e]110\e\\"; };
+
+fun[exp] osc_bg_set(c: Color): str = { return osc_emit(11, format_hex(c)); };
+fun[exp] osc_bg_query(): str = { return osc_emit(11, "?"); };
+fun[exp] osc_bg_reset(): str = { return "\e]111\e\\"; };
+
+fun[exp] osc_cursor_set(c: Color): str = { return osc_emit(12, format_hex(c)); };
+fun[exp] osc_cursor_query(): str = { return osc_emit(12, "?"); };
+fun[exp] osc_cursor_reset(): str = { return "\e]112\e\\"; };
+
+fun[exp] osc_sel_bg_set(c: Color): str = { return osc_emit(17, format_hex(c)); };
+fun[exp] osc_sel_bg_query(): str = { return osc_emit(17, "?"); };
+fun[exp] osc_sel_bg_reset(): str = { return "\e]117\e\\"; };
+
+fun[exp] osc_sel_fg_set(c: Color): str = { return osc_emit(19, format_hex(c)); };
+fun[exp] osc_sel_fg_query(): str = { return osc_emit(19, "?"); };
+fun[exp] osc_sel_fg_reset(): str = { return "\e]119\e\\"; };
+
+fun[exp] format_osc_rgb(code: int, rgb: int): str = {
+    return osc_emit(code, format_u24_x11(rgb));
+};
+
+fun[exp] format_osc_rgb_term(code: int, rgb: int, use_bel: bol): str = {
+    return osc_emit_term(code, format_u24_x11(rgb), use_bel);
+};
+
+fun sanitize_osc_ascii_param(s: str, strip_eq: bol, strip_ws: bol): str = {
+    var n: int = .len(s);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(s, i);
+        var ok: bol = b >= 32 and b <= 126 and b != 59;
+        if (ok and strip_eq and b == 61) { ok = false; };
+        if (ok and strip_ws and b == 32) { ok = false; };
+        if (ok) { out.push(math::to_u8(b)); };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] osc10_chain(specs[bor]: vec[str]): str = {
+    var n: int = .len(specs);
+    if (n <= 0) { return ""; };
+    var[mut] body: str = sanitize_osc_ascii_param(specs[0], false, false);
+    var[mut] i: int = 1;
+    while (i < n) {
+        body = body + ";" + sanitize_osc_ascii_param(specs[i], false, false);
+        i = i + 1;
+    };
+    return osc_emit(10, body);
+};
+
+fun[exp] parse_osc_rgb_reply(raw: str): Color / str = {
+    var rep: OscReply = osc_parse_reply(raw);
+    if (not rep.ok or rep.code < 10 or rep.code > 19) { report "invalid OSC RGB reply"; };
+    var parts: vec[str] = std::strn::split(rep.body, ";");
+    if (.len(parts) == 0) { report "empty OSC RGB reply"; };
+    var c: Color = parse_color(parts[0]) || report;
+    return c;
+};
+
+// --- OSC 21: Kitty unified color control ---
+
+typ[exp] Osc21Entry: rec = {
+    key: str,
+    has_val: bol,
+    value: str,
+    has_color: bol,
+    color: Color,
+};
+
+fun[exp] parse_osc21_reply(raw: str): vec[Osc21Entry] / str = {
+    var rep: OscReply = osc_parse_reply(raw);
+    if (not rep.ok or rep.code != 21) { report "not an OSC 21 reply"; };
+    var parts: vec[str] = std::strn::split(rep.body, ";");
+    var n: int = .len(parts);
+    var[mut] out: vec[Osc21Entry] = {};
+    var[mut] i: int = 0;
+    while (i < n) {
+        var tok: str = std::strn::trim(parts[i]);
+        if (.len(tok) > 0) {
+            var eq: int = std::strn::find(tok, "=");
+            if (eq > 0) {
+                var k: str = std::strn::trim(std::strn::sub(tok, 0, eq));
+                var v: str = std::strn::trim(std::strn::sub(tok, eq + 1, .len(tok) - eq - 1));
+                var[mut] c: Color = color_default();
+                var[mut] has_c: bol = false;
+                if (std::strn::to_lower(k) != "unknown" and .len(v) > 0) {
+                    c = parse_color(v) || color_default();
+                    has_c = c.kind == KIND_RGB;
+                };
+                out.push({
+                    key = k,
+                    has_val = true,
+                    value = v,
+                    has_color = has_c,
+                    color = c,
+                });
+            } else if (eq < 0) {
+                out.push({
+                    key = tok,
+                    has_val = false,
+                    value = "",
+                    has_color = false,
+                    color = color_default(),
+                });
+            };
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] osc21_set(key: str, c: Color): str = {
+    var ck: str = sanitize_osc_ascii_param(key, true, true);
+    if (.len(ck) == 0) { return ""; };
+    return osc_emit(21, ck + "=" + format_hex(c));
+};
+
+fun[exp] osc21_query(key: str): str = {
+    var ck: str = sanitize_osc_ascii_param(key, true, true);
+    if (.len(ck) == 0) { return ""; };
+    return osc_emit(21, ck + "=?");
+};
+
+fun[exp] osc21_reset(key: str): str = {
+    var ck: str = sanitize_osc_ascii_param(key, true, true);
+    if (.len(ck) == 0) { return ""; };
+    return osc_emit(21, ck);
+};
+
+fun[exp] osc21_unset(key: str): str = {
+    var ck: str = sanitize_osc_ascii_param(key, true, true);
+    if (.len(ck) == 0) { return ""; };
+    return osc_emit(21, ck + "=");
+};
+
+fun[exp] osc21_batch(items[bor]: vec[str]): str = {
+    var n: int = .len(items);
+    if (n == 0) { return ""; };
+    var[mut] body: str = "";
+    var[mut] i: int = 0;
+    while (i < n) {
+        var ci: str = std::strn::trim(sanitize_osc_ascii_param(items[i], false, false));
+        if (.len(ci) > 0) {
+            if (.len(body) > 0) { body = body + ";"; };
+            body = body + ci;
+        };
+        i = i + 1;
+    };
+    if (.len(body) == 0) { return ""; };
+    return osc_emit(21, body);
+};
+
+// Emit Kitty transparent_background_color<1..7>=#rrggbb@<0.000..1.000> from permille (0..1000).
+fun[exp] osc21_transparent_bg(slot_1_to_7: int, c: Color, opacity_permille: int): str = {
+    var slot: int = math::clamp_int(slot_1_to_7, 1, 7);
+    var op: int = math::clamp_int(opacity_permille, 0, 1000);
+    var op_f: flt = .int_to_flt(op) / 1000.0;
+    return osc_emit(
+        21,
+        "transparent_background_color" + std::fmt::int_to_str(slot)
+        + "=" + format_hex(c) + "@" + std::fmt::float_to_str(op_f, 3),
+    );
+};
+
+fun[exp] format_osc21_reply(items[bor]: vec[str], use_bel: bol): str = {
+    var n: int = .len(items);
+    if (n == 0) { return ""; };
+    var[mut] body: str = "";
+    var[mut] i: int = 0;
+    while (i < n) {
+        var ci: str = std::strn::trim(sanitize_osc_ascii_param(items[i], false, false));
+        if (.len(ci) > 0) {
+            if (.len(body) > 0) { body = body + ";"; };
+            body = body + ci;
+        };
+        i = i + 1;
+    };
+    if (.len(body) == 0) { return ""; };
+    return osc_emit_term(21, body, use_bel);
+};
+
+// --- OSC 30001 / 30101: Kitty color stack push / pop ---
+
+fun[exp] osc30001_push_colors(): str = { return "\e]30001\e\\"; };
+fun[exp] osc30101_pop_colors(): str = { return "\e]30101\e\\"; };
+
+fun[exp] osc30001_push_slot(slot: int): str = {
+    return osc_emit(30001, std::fmt::int_to_str(math::clamp_int(slot, 0, 10)));
+};
+
+fun[exp] osc30101_pop_slot(slot: int): str = {
+    return osc_emit(30101, std::fmt::int_to_str(math::clamp_int(slot, 0, 10)));
+};
+
+// --- OSC 8: Hyperlinks (control bytes stripped from url and id) ---
+
+fun sanitize_osc8_bytes(s: str, strip_delims: bol, max_bytes: int): str = {
+    var n: int = .len(s);
+    var[mut] out: vec[u8] = {};
+    out.reserve(.min(n, max_bytes));
+    var[mut] i: int = 0;
+    while (i < n and .len(out) < max_bytes) {
+        var b: int = std::strn::byte_at(s, i);
+        if (b < 32 or b == 127) {
+            i = i + 1;
+        } else if (strip_delims and (b == 58 or b == 59)) {
+            i = i + 1;
+        } else if (b == 0xC2 and i + 1 < n and std::strn::byte_at(s, i + 1) >= 0x80 and std::strn::byte_at(s, i + 1) <= 0x9F) {
+            i = i + 2;
+        } else {
+            var slen: int = utf8_valid_seq_len(s, i, n);
+            if (slen >= 2) {
+                if (.len(out) + slen > max_bytes) { break; };
+                var[mut] k: int = 0;
+                while (k < slen) {
+                    out.push(math::to_u8(std::strn::byte_at(s, i + k)));
+                    k = k + 1;
+                };
+                i = i + slen;
+            } else if (b >= 0x80) {
+                i = i + 1;
+            } else {
+                out.push(math::to_u8(b));
+                i = i + 1;
+            };
+        };
+    };
+    return .str_from_bytes(out);
+};
+
+fun sanitize_osc8_field(s: str): str = {
+    return sanitize_osc8_bytes(s, false, 2048);
+};
+
+fun sanitize_osc8_id(s: str): str = {
+    return sanitize_osc8_bytes(s, true, 256);
+};
+
+fun[exp] osc8_open(url: str, id: str): str = {
+    var clean_url: str = sanitize_osc8_field(url);
+    if (.len(clean_url) == 0) { return "\e]8;;\e\\"; };
+    var clean_id: str = sanitize_osc8_id(id);
+    var[mut] params: str = "";
+    if (.len(clean_id) > 0) { params = "id=" + clean_id; };
+    return "\e]8;" + params + ";" + clean_url + "\e\\";
+};
+
+fun[exp] osc8_close(): str = {
+    return "\e]8;;\e\\";
+};
+
+fun[exp] osc8_link(text: str, url: str, id: str): str = {
+    var clean_url: str = sanitize_osc8_field(url);
+    if (.len(clean_url) == 0) { return text; };
+    return osc8_open(clean_url, id) + text + osc8_close();
+};

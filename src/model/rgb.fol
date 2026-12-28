@@ -1,0 +1,184 @@
+// Device-dependent floating-point RGB, RGBA, LinearRGB, and RGI chromaticity models.
+
+typ[exp] Rgb()(ColorModel, GamutCheck): rec = {
+    r: flt,
+    g: flt,
+    b: flt,
+};
+
+typ[exp] Rgba()(ColorModel, GamutCheck): rec = {
+    r: flt,
+    g: flt,
+    b: flt,
+    a: flt,
+};
+
+typ[exp] Rgb16()(ColorModel, GamutCheck): rec = {
+    r: u16,
+    g: u16,
+    b: u16,
+};
+
+typ[exp] LinearRgb()(ColorModel, GamutCheck): rec = {
+    r: flt,
+    g: flt,
+    b: flt,
+};
+
+typ[exp] Rgi()(ColorModel, GamutCheck): rec = {
+    r: flt,
+    g: flt,
+    i: flt,
+};
+
+fun[exp] rgb_new(r: flt, g: flt, b: flt): Rgb = {
+    return { r = r, g = g, b = b };
+};
+
+fun[exp] rgba_new(r: flt, g: flt, b: flt, a: flt): Rgba = {
+    return { r = r, g = g, b = b, a = math::clamp01(a) };
+};
+
+fun[exp] rgb_from_vec(v: math::Vec3): Rgb = {
+    return { r = v.x, g = v.y, b = v.z };
+};
+
+fun[exp] (Rgb)to_srgb_vec(): math::Vec3 = {
+    return { x = self.r, y = self.g, z = self.b };
+};
+
+fun[exp] (Rgb)in_gamut(): bol = {
+    return space::in_gamut_rgb(self.to_srgb_vec());
+};
+
+fun[exp] (Rgba)to_srgb_vec(): math::Vec3 = {
+    return { x = self.r, y = self.g, z = self.b };
+};
+
+fun[exp] (Rgba)in_gamut(): bol = {
+    return space::in_gamut_rgb(self.to_srgb_vec()) and self.a >= 0.0 and self.a <= 1.0;
+};
+
+fun[exp] rgb16_new(r: u16, g: u16, b: u16): Rgb16 = {
+    return { r = r, g = g, b = b };
+};
+
+fun[exp] rgb_to_rgb16(c: Rgb): Rgb16 = {
+    return {
+        r = channel::flt_to_u16(c.r),
+        g = channel::flt_to_u16(c.g),
+        b = channel::flt_to_u16(c.b),
+    };
+};
+
+fun[exp] rgb16_to_rgb(c: Rgb16): Rgb = {
+    return {
+        r = channel::u16_to_flt(c.r),
+        g = channel::u16_to_flt(c.g),
+        b = channel::u16_to_flt(c.b),
+    };
+};
+
+fun[exp] (Rgb16)to_srgb_vec(): math::Vec3 = {
+    return rgb16_to_rgb(self).to_srgb_vec();
+};
+
+fun[exp] (Rgb16)in_gamut(): bol = {
+    return true;
+};
+
+fun[exp] linear_rgb_new(r: flt, g: flt, b: flt): LinearRgb = {
+    return { r = r, g = g, b = b };
+};
+
+fun[exp] linear_rgb_to_srgb(c: LinearRgb): Rgb = {
+    return {
+        r = encoding::linear_to_srgb(c.r),
+        g = encoding::linear_to_srgb(c.g),
+        b = encoding::linear_to_srgb(c.b),
+    };
+};
+
+fun[exp] srgb_to_linear_rgb(c: Rgb): LinearRgb = {
+    return {
+        r = encoding::srgb_to_linear(c.r),
+        g = encoding::srgb_to_linear(c.g),
+        b = encoding::srgb_to_linear(c.b),
+    };
+};
+
+fun[exp] (LinearRgb)to_srgb_vec(): math::Vec3 = {
+    return linear_rgb_to_srgb(self).to_srgb_vec();
+};
+
+fun[exp] (LinearRgb)in_gamut(): bol = {
+    return space::in_gamut_rgb({ x = self.r, y = self.g, z = self.b });
+};
+
+fun[exp] rgb_clamp(c: Rgb): Rgb = {
+    return {
+        r = math::clamp01(c.r),
+        g = math::clamp01(c.g),
+        b = math::clamp01(c.b),
+    };
+};
+
+fun[exp] rgb_to_rgba(c: Rgb, a: flt): Rgba = {
+    return { r = c.r, g = c.g, b = c.b, a = math::clamp01(a) };
+};
+
+fun[exp] rgba_to_rgb(c: Rgba): Rgb = {
+    return { r = c.r, g = c.g, b = c.b };
+};
+
+fun[exp] rgb_to_linear(c: Rgb): Rgb = {
+    return {
+        r = encoding::srgb_to_linear(c.r),
+        g = encoding::srgb_to_linear(c.g),
+        b = encoding::srgb_to_linear(c.b),
+    };
+};
+
+fun[exp] rgb_from_linear(c: Rgb): Rgb = {
+    return {
+        r = encoding::linear_to_srgb(c.r),
+        g = encoding::linear_to_srgb(c.g),
+        b = encoding::linear_to_srgb(c.b),
+    };
+};
+
+fun[exp] rgi_new(r: flt, g: flt, i: flt): Rgi = {
+    return { r = r, g = g, i = i };
+};
+
+// Decouple normalized chromaticity (r, g) from intensity I = (R+G+B)/3.
+fun[exp] rgb_to_rgi(c: Rgb): Rgi = {
+    var sum: flt = c.r + c.g + c.b;
+    if (sum <= 0.000000000001) {
+        return { r = 1.0 / 3.0, g = 1.0 / 3.0, i = 0.0 };
+    };
+    return {
+        r = c.r / sum,
+        g = c.g / sum,
+        i = sum / 3.0,
+    };
+};
+
+fun[exp] rgi_to_rgb(c: Rgi): Rgb = {
+    var sum: flt = 3.0 * c.i;
+    var bv: flt = 1.0 - c.r - c.g;
+    return {
+        r = c.r * sum,
+        g = c.g * sum,
+        b = bv * sum,
+    };
+};
+
+fun[exp] (Rgi)to_srgb_vec(): math::Vec3 = {
+    return rgi_to_rgb(self).to_srgb_vec();
+};
+
+fun[exp] (Rgi)in_gamut(): bol = {
+    return self.i >= 0.0 and self.r >= 0.0 and self.g >= 0.0
+    and (self.r + self.g) <= 1.000001 and rgi_to_rgb(self).in_gamut();
+};

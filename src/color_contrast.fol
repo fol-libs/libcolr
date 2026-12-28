@@ -1,0 +1,154 @@
+// WCAG 2.1 contrast, APCA Lc contrast, readable text selection, and CVD simulation.
+
+con[exp] CVD_PROTANOPIA: u8 = 0;
+con[exp] CVD_DEUTERANOPIA: u8 = 1;
+con[exp] CVD_TRITANOPIA: u8 = 2;
+con[exp] CVD_ACHROMATOPSIA: u8 = 3;
+
+fun[exp] color_luminance(c: Color): flt = {
+    var lin: model::Rgb = model::rgb_to_linear(c.to_rgb());
+    return (0.2126 * lin.r) + (0.7152 * lin.g) + (0.0722 * lin.b);
+};
+
+fun[exp] color_perceived_brightness(c: Color): flt = {
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    var r: flt = channel::u8_to_flt(rgb.r);
+    var g: flt = channel::u8_to_flt(rgb.g);
+    var b: flt = channel::u8_to_flt(rgb.b);
+    return .sqrt((0.299 * r * r) + (0.587 * g * g) + (0.114 * b * b));
+};
+
+fun[exp] color_contrast_ratio(a: Color, b: Color): flt = {
+    var l1: flt = color_luminance(a);
+    var l2: flt = color_luminance(b);
+    if (l1 >= l2) { return (l1 + 0.05) / (l2 + 0.05); };
+    return (l2 + 0.05) / (l1 + 0.05);
+};
+
+fun[exp] wcag_aa(a: Color, b: Color): bol = {
+    return color_contrast_ratio(a, b) >= 4.5;
+};
+
+fun[exp] wcag_aaa(a: Color, b: Color): bol = {
+    return color_contrast_ratio(a, b) >= 7.0;
+};
+
+fun[exp] wcag_aa_large(a: Color, b: Color): bol = {
+    return color_contrast_ratio(a, b) >= 3.0;
+};
+
+fun[exp] color_is_dark(c: Color): bol = {
+    return color_luminance(c) < 0.179128784747792;
+};
+
+fun[exp] color_is_light(c: Color): bol = {
+    return not color_is_dark(c);
+};
+
+fun[exp] color_text_color(bg: Color): Color = {
+    if (color_is_dark(bg)) { return color_rgb(255, 255, 255); };
+    return color_rgb(0, 0, 0);
+};
+
+fun[exp] color_best_contrast(bg: Color, candidates[bor]: vec[Color]): Color = {
+    var n: int = .len(candidates);
+    if (n == 0) { return color_text_color(bg); };
+    var[mut] best: Color = candidates[0];
+    var[mut] best_r: flt = color_contrast_ratio(bg, best);
+    var[mut] i: int = 1;
+    while (i < n) {
+        var r: flt = color_contrast_ratio(bg, candidates[i]);
+        if (r > best_r) {
+            best_r = r;
+            best = candidates[i];
+        };
+        i = i + 1;
+    };
+    return best;
+};
+
+// APCA W3 0.0.98G-4g polarity-aware lightness contrast with fg alpha compositing over bg.
+fun apca_y_flt(rf: flt, gf: flt, bf: flt): flt = {
+    var r: flt = math::pow_pos(math::clamp01(rf), 2.4);
+    var g: flt = math::pow_pos(math::clamp01(gf), 2.4);
+    var b: flt = math::pow_pos(math::clamp01(bf), 2.4);
+    var y: flt = (0.2126729 * r) + (0.7151522 * g) + (0.0721750 * b);
+    if (y < 0.022) {
+        return y + math::pow_pos(0.022 - y, 1.414);
+    };
+    return y;
+};
+
+fun[exp] apca_contrast(fg: Color, bg: Color): flt = {
+    var bg_rgb: Rgb8 = color_resolve_rgb8(bg);
+    var br: flt = channel::u8_to_flt(bg_rgb.r);
+    var bgg: flt = channel::u8_to_flt(bg_rgb.g);
+    var bb: flt = channel::u8_to_flt(bg_rgb.b);
+    var fg_rgb: Rgb8 = color_resolve_rgb8(fg);
+    var[mut] fr: flt = channel::u8_to_flt(fg_rgb.r);
+    var[mut] fgg: flt = channel::u8_to_flt(fg_rgb.g);
+    var[mut] fb: flt = channel::u8_to_flt(fg_rgb.b);
+    var fa: int = math::from_u8(fg.a);
+    if (fa < 255) {
+        var a: flt = channel::u8_to_flt(fg.a);
+        fr = math::lerp(br, fr, a);
+        fgg = math::lerp(bgg, fgg, a);
+        fb = math::lerp(bb, fb, a);
+    };
+    var yt: flt = apca_y_flt(fr, fgg, fb);
+    var yb: flt = apca_y_flt(br, bgg, bb);
+    if (math::abs_flt(yb - yt) < 0.0005) { return 0.0; };
+    if (yb > yt) {
+        var sapc: flt = (math::pow_pos(yb, 0.56) - math::pow_pos(yt, 0.57)) * 1.14;
+        if (sapc < 0.1) { return 0.0; };
+        return (sapc - 0.027) * 100.0;
+    };
+    var sapc: flt = (math::pow_pos(yb, 0.65) - math::pow_pos(yt, 0.62)) * 1.14;
+    if (sapc > 0.0 - 0.1) { return 0.0; };
+    return (sapc + 0.027) * 100.0;
+};
+
+// Color-vision deficiency simulation in linear sRGB with configurable severity (0.0..1.0).
+fun cvd_matrix(kind: u8): math::Mat3 = {
+    if (kind == CVD_PROTANOPIA) {
+        return math::mat3(
+            0.152286, 1.052583, 0.0 - 0.204868,
+            0.114503, 0.786281, 0.099216,
+            0.0 - 0.003882, 0.0 - 0.048116, 1.051998,
+        );
+    };
+    if (kind == CVD_DEUTERANOPIA) {
+        return math::mat3(
+            0.367322, 0.860646, 0.0 - 0.227968,
+            0.280085, 0.672501, 0.047413,
+            0.0 - 0.011820, 0.042940, 0.968881,
+        );
+    };
+    if (kind == CVD_TRITANOPIA) {
+        return math::mat3(
+            1.255528, 0.0 - 0.076749, 0.0 - 0.178779,
+            0.0 - 0.078411, 0.930809, 0.147602,
+            0.004733, 0.691367, 0.303900,
+        );
+    };
+    return math::mat3(
+        0.2126, 0.7152, 0.0722,
+        0.2126, 0.7152, 0.0722,
+        0.2126, 0.7152, 0.0722,
+    );
+};
+
+fun[exp] simulate_cvd(c: Color, kind: u8, severity: flt): Color = {
+    var s: flt = math::clamp01(severity);
+    var lin: model::Rgb = model::rgb_to_linear(c.to_rgb());
+    var m: math::Mat3 = cvd_matrix(kind);
+    var sim: math::Vec3 = math::mat3_mul_vec([bor]m, math::vec3(lin.r, lin.g, lin.b));
+    var out_lin: model::Rgb = {
+        r = math::lerp(lin.r, sim.x, s),
+        g = math::lerp(lin.g, sim.y, s),
+        b = math::lerp(lin.b, sim.z, s),
+    };
+    var[mut] out: Color = color_from_rgb(model::rgb_from_linear(out_lin));
+    out.a = c.a;
+    return out;
+};

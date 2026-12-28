@@ -1,0 +1,365 @@
+// Color formatters: hex, CSS Color 4, X11 16-bit rgb:, ANSI SGR, and /tone tokens.
+
+fun hex_digit_lower(n: int): str = {
+    var d: int = .bit_and(n, 15);
+    if (d < 10) { return std::strn::from_byte(48 + d); };
+    return std::strn::from_byte(87 + d);
+};
+
+fun hex_digit_upper(n: int): str = {
+    var d: int = .bit_and(n, 15);
+    if (d < 10) { return std::strn::from_byte(48 + d); };
+    return std::strn::from_byte(55 + d);
+};
+
+fun hex_byte_lower(v: int): str = {
+    return hex_digit_lower(.shr(v, 4)) + hex_digit_lower(v);
+};
+
+fun hex_byte_upper(v: int): str = {
+    return hex_digit_upper(.shr(v, 4)) + hex_digit_upper(v);
+};
+
+fun[exp] hex_byte4(v: int): str = {
+    var b: str = hex_byte_lower(v);
+    return b + b;
+};
+
+fun[exp] format_u24_hex(rgb: int): str = {
+    return "#" + hex_byte_lower(u24_r(rgb)) + hex_byte_lower(u24_g(rgb)) + hex_byte_lower(u24_b(rgb));
+};
+
+fun[exp] format_u24_hex_upper(rgb: int): str = {
+    return "#" + hex_byte_upper(u24_r(rgb)) + hex_byte_upper(u24_g(rgb)) + hex_byte_upper(u24_b(rgb));
+};
+
+// X11 16-bit rgb:RRRR/GGGG/BBBB format.
+fun[exp] format_u24_x11(rgb: int): str = {
+    return "rgb:" + hex_byte4(u24_r(rgb)) + "/" + hex_byte4(u24_g(rgb)) + "/" + hex_byte4(u24_b(rgb));
+};
+
+fun[exp] format_hex(c: Color): str = {
+    return format_u24_hex(color_to_u24(c));
+};
+
+fun[exp] format_hex_upper(c: Color): str = {
+    return format_u24_hex_upper(color_to_u24(c));
+};
+
+fun[exp] format_hex_alpha(c: Color): str = {
+    return format_hex(c) + hex_byte_lower(math::from_u8(c.a));
+};
+
+fun[exp] format_hex_short(c: Color): str = {
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    var r: int = math::from_u8(rgb.r);
+    var g: int = math::from_u8(rgb.g);
+    var b: int = math::from_u8(rgb.b);
+    var a: int = math::from_u8(c.a);
+    if ((r % 17) == 0 and (g % 17) == 0 and (b % 17) == 0) {
+        if (a < 255) {
+            if ((a % 17) == 0) {
+                return "#" + hex_digit_lower(r / 17) + hex_digit_lower(g / 17)
+                + hex_digit_lower(b / 17) + hex_digit_lower(a / 17);
+            };
+            return format_hex_alpha(c);
+        };
+        return "#" + hex_digit_lower(r / 17) + hex_digit_lower(g / 17) + hex_digit_lower(b / 17);
+    };
+    if (a < 255) { return format_hex_alpha(c); };
+    return format_hex(c);
+};
+
+fun[exp] format_x11_rgb(c: Color): str = {
+    return format_u24_x11(color_to_u24(c));
+};
+
+fun css_alpha_suffix(c: Color): str = {
+    if (math::from_u8(c.a) >= 255) { return ""; };
+    return " / " + std::fmt::float_to_str(channel::u8_to_flt(c.a), 3);
+};
+
+fun[exp] format_css_rgb(c: Color): str = {
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    return "rgb("
+    + std::fmt::int_to_str(math::from_u8(rgb.r)) + ", "
+    + std::fmt::int_to_str(math::from_u8(rgb.g)) + ", "
+    + std::fmt::int_to_str(math::from_u8(rgb.b)) + ")";
+};
+
+fun[exp] format_css_rgba(c: Color): str = {
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    return "rgba("
+    + std::fmt::int_to_str(math::from_u8(rgb.r)) + ", "
+    + std::fmt::int_to_str(math::from_u8(rgb.g)) + ", "
+    + std::fmt::int_to_str(math::from_u8(rgb.b)) + ", "
+    + std::fmt::float_to_str(channel::u8_to_flt(c.a), 3) + ")";
+};
+
+fun[exp] format_css_hsl(c: Color): str = {
+    var h: model::Hsl = c.to_hsl();
+    return "hsl("
+    + std::fmt::float_to_str(h.h, 1) + ", "
+    + std::fmt::float_to_str(h.s * 100.0, 1) + "%, "
+    + std::fmt::float_to_str(h.l * 100.0, 1) + "%)";
+};
+
+fun[exp] format_css_hsla(c: Color): str = {
+    var h: model::Hsl = c.to_hsl();
+    return "hsla("
+    + std::fmt::float_to_str(h.h, 1) + ", "
+    + std::fmt::float_to_str(h.s * 100.0, 1) + "%, "
+    + std::fmt::float_to_str(h.l * 100.0, 1) + "%, "
+    + std::fmt::float_to_str(channel::u8_to_flt(c.a), 3) + ")";
+};
+
+fun[exp] format_css_hsv(c: Color): str = {
+    var h: model::Hsv = c.to_hsv();
+    return "hsv("
+    + std::fmt::float_to_str(h.h, 1) + ", "
+    + std::fmt::float_to_str(h.s * 100.0, 1) + "%, "
+    + std::fmt::float_to_str(h.v * 100.0, 1) + "%)";
+};
+
+fun[exp] format_css_hsva(c: Color): str = {
+    var h: model::Hsv = c.to_hsv();
+    return "hsva("
+    + std::fmt::float_to_str(h.h, 1) + ", "
+    + std::fmt::float_to_str(h.s * 100.0, 1) + "%, "
+    + std::fmt::float_to_str(h.v * 100.0, 1) + "%, "
+    + std::fmt::float_to_str(channel::u8_to_flt(c.a), 3) + ")";
+};
+
+fun[exp] format_css_hwb(c: Color): str = {
+    var h: model::Hwb = c.to_hwb();
+    return "hwb("
+    + std::fmt::float_to_str(h.h, 1) + " "
+    + std::fmt::float_to_str(h.w * 100.0, 1) + "% "
+    + std::fmt::float_to_str(h.b * 100.0, 1) + "%"
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_css_oklab(c: Color): str = {
+    var o: model::Oklab = c.to_oklab();
+    return "oklab("
+    + std::fmt::float_to_str(o.l, 4) + " "
+    + std::fmt::float_to_str(o.a, 4) + " "
+    + std::fmt::float_to_str(o.b, 4)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_css_oklch(c: Color): str = {
+    var o: model::Oklch = c.to_oklch();
+    return "oklch("
+    + std::fmt::float_to_str(o.l, 4) + " "
+    + std::fmt::float_to_str(o.c, 4) + " "
+    + std::fmt::float_to_str(o.h, 2)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_oklrab(c: Color): str = {
+    var o: model::Oklrab = c.to_oklrab();
+    return "oklrab("
+    + std::fmt::float_to_str(o.lr, 4) + " "
+    + std::fmt::float_to_str(o.a, 4) + " "
+    + std::fmt::float_to_str(o.b, 4)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_oklrch(c: Color): str = {
+    var o: model::Oklrch = c.to_oklrch();
+    return "oklrch("
+    + std::fmt::float_to_str(o.lr, 4) + " "
+    + std::fmt::float_to_str(o.c, 4) + " "
+    + std::fmt::float_to_str(o.h, 2)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_css_lab(c: Color): str = {
+    var l: model::Lab = c.to_lab_d50();
+    return "lab("
+    + std::fmt::float_to_str(l.l, 2) + " "
+    + std::fmt::float_to_str(l.a, 2) + " "
+    + std::fmt::float_to_str(l.b, 2)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_css_lch(c: Color): str = {
+    var l: model::Lchab = model::lab_to_lchab(c.to_lab_d50());
+    return "lch("
+    + std::fmt::float_to_str(l.l, 2) + " "
+    + std::fmt::float_to_str(l.c, 2) + " "
+    + std::fmt::float_to_str(l.h, 2)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_css_cmyk(c: Color): str = {
+    var k: model::Cmyk = c.to_cmyk();
+    return "cmyk("
+    + std::fmt::float_to_str(k.c * 100.0, 1) + "% "
+    + std::fmt::float_to_str(k.m * 100.0, 1) + "% "
+    + std::fmt::float_to_str(k.y * 100.0, 1) + "% "
+    + std::fmt::float_to_str(k.k * 100.0, 1) + "%"
+    + css_alpha_suffix(c) + ")";
+};
+
+fun[exp] format_css_color4(c: Color, space_name: str): str / str = {
+    var low: str = std::strn::to_lower(std::strn::trim(space_name));
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    var srgb_v: math::Vec3 = math::vec3(
+        channel::u8_to_flt(rgb.r),
+        channel::u8_to_flt(rgb.g),
+        channel::u8_to_flt(rgb.b),
+    );
+    var src: space::RgbSpace = space::space_srgb();
+    var[mut] out: math::Vec3 = srgb_v;
+    var[mut] label: str = "srgb";
+    if (low == "srgb") {
+        label = "srgb";
+    } else if (low == "srgb-linear") {
+        var dst: space::RgbSpace = space::space_linear_srgb();
+        out = space::convert_rgb_space(srgb_v, [bor]src, [bor]dst, adapt::AdaptMethod::Bradford);
+        label = "srgb-linear";
+    } else if (low == "display-p3") {
+        var dst: space::RgbSpace = space::space_display_p3();
+        out = space::convert_rgb_space(srgb_v, [bor]src, [bor]dst, adapt::AdaptMethod::Bradford);
+        label = "display-p3";
+    } else if (low == "a98-rgb") {
+        var dst: space::RgbSpace = space::space_adobe_rgb();
+        out = space::convert_rgb_space(srgb_v, [bor]src, [bor]dst, adapt::AdaptMethod::Bradford);
+        label = "a98-rgb";
+    } else if (low == "prophoto-rgb") {
+        var dst: space::RgbSpace = space::space_prophoto_rgb();
+        out = space::convert_rgb_space(srgb_v, [bor]src, [bor]dst, adapt::AdaptMethod::Bradford);
+        label = "prophoto-rgb";
+    } else if (low == "rec2020") {
+        var dst: space::RgbSpace = space::space_rec2020();
+        out = space::convert_rgb_space(srgb_v, [bor]src, [bor]dst, adapt::AdaptMethod::Bradford);
+        label = "rec2020";
+    } else if (low == "xyz-d50") {
+        var x65: model::Xyz = c.to_xyz();
+        out = adapt::adapt_xyz(
+            math::vec3(x65.x, x65.y, x65.z),
+            white_point::d65(),
+            white_point::d50(),
+            adapt::AdaptMethod::Bradford,
+        );
+        label = "xyz-d50";
+    } else if (low == "xyz" or low == "xyz-d65") {
+        var x: model::Xyz = c.to_xyz();
+        out = math::vec3(x.x, x.y, x.z);
+        label = "xyz-d65";
+    } else {
+        report "unsupported CSS color() space";
+    };
+    return "color(" + label + " "
+    + std::fmt::float_to_str(out.x, 4) + " "
+    + std::fmt::float_to_str(out.y, 4) + " "
+    + std::fmt::float_to_str(out.z, 4)
+    + css_alpha_suffix(c) + ")";
+};
+
+fun ansi_tone_suffix(c: Color): str = {
+    var t1: int = math::from_u16(c.tone);
+    if (t1 <= 0) { return ""; };
+    var[mut] s: str = ":" + std::fmt::int_to_str(t1 - 1);
+    if (c.tone_mode != TONE_MODE_DEFAULT) {
+        s = s + ":" + std::fmt::int_to_str(tone_mode_to_wire(c.tone_mode));
+    };
+    return s;
+};
+
+// ANSI SGR escape formatters for fg/bg TrueColor and 256-color indices.
+fun[exp] format_ansi_fg_truecolor(c: Color): str = {
+    var ts: str = ansi_tone_suffix(c);
+    if (c.kind == KIND_DEFAULT) { return "\e[39" + ts + "m"; };
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    if (.len(ts) > 0) {
+        return "\e[38:2::"
+        + std::fmt::int_to_str(math::from_u8(rgb.r)) + ":"
+        + std::fmt::int_to_str(math::from_u8(rgb.g)) + ":"
+        + std::fmt::int_to_str(math::from_u8(rgb.b)) + ts + "m";
+    };
+    return "\e[38;2;"
+    + std::fmt::int_to_str(math::from_u8(rgb.r)) + ";"
+    + std::fmt::int_to_str(math::from_u8(rgb.g)) + ";"
+    + std::fmt::int_to_str(math::from_u8(rgb.b)) + "m";
+};
+
+fun[exp] format_ansi_bg_truecolor(c: Color): str = {
+    var ts: str = ansi_tone_suffix(c);
+    if (c.kind == KIND_DEFAULT) { return "\e[49" + ts + "m"; };
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    if (.len(ts) > 0) {
+        return "\e[48:2::"
+        + std::fmt::int_to_str(math::from_u8(rgb.r)) + ":"
+        + std::fmt::int_to_str(math::from_u8(rgb.g)) + ":"
+        + std::fmt::int_to_str(math::from_u8(rgb.b)) + ts + "m";
+    };
+    return "\e[48;2;"
+    + std::fmt::int_to_str(math::from_u8(rgb.r)) + ";"
+    + std::fmt::int_to_str(math::from_u8(rgb.g)) + ";"
+    + std::fmt::int_to_str(math::from_u8(rgb.b)) + "m";
+};
+
+fun[exp] format_ansi_fg_256(c: Color): str = {
+    var ts: str = ansi_tone_suffix(c);
+    if (c.kind == KIND_DEFAULT) { return "\e[39" + ts + "m"; };
+    if (.len(ts) > 0) {
+        return "\e[38:5:" + std::fmt::int_to_str(math::from_u8(color_to_ansi256(c))) + ts + "m";
+    };
+    return "\e[38;5;" + std::fmt::int_to_str(math::from_u8(color_to_ansi256(c))) + "m";
+};
+
+fun[exp] format_ansi_bg_256(c: Color): str = {
+    var ts: str = ansi_tone_suffix(c);
+    if (c.kind == KIND_DEFAULT) { return "\e[49" + ts + "m"; };
+    if (.len(ts) > 0) {
+        return "\e[48:5:" + std::fmt::int_to_str(math::from_u8(color_to_ansi256(c))) + ts + "m";
+    };
+    return "\e[48;5;" + std::fmt::int_to_str(math::from_u8(color_to_ansi256(c))) + "m";
+};
+
+fun[exp] tone_mode_name(mode: int): str = {
+    if (mode == WIRE_TONE_OKLCH) { return "oklch"; };
+    if (mode == WIRE_TONE_SRGB) { return "srgb"; };
+    return "oklab";
+};
+
+// Format /tone color token (e.g. p1/145, p4/200:oklch, def/60, #e06c75/145).
+fun[exp] format_color_tok(tok[bor]: ColorTok): str = {
+    if (tok.kind == COL_TOK_NONE) { return ""; };
+    var[mut] base: str = "def";
+    if (tok.kind == COL_TOK_FG) { base = "fg"; }
+    else if (tok.kind == COL_TOK_BG) { base = "bg"; }
+    else if (tok.kind == COL_TOK_IDX) { base = "p" + std::fmt::int_to_str(tok.idx); }
+    else if (tok.kind == COL_TOK_RGB) { base = format_u24_hex(tok.rgb); };
+    if (tok.tone > 0) {
+        var[mut] s: str = base + "/" + std::fmt::int_to_str(tok.tone - 1);
+        if (tok.tone_mode >= 0) {
+            s = s + ":" + tone_mode_name(tok.tone_mode);
+        };
+        return s;
+    };
+    if (tok.delta > 0) { return base + "+" + std::fmt::int_to_str(tok.delta); };
+    if (tok.delta < 0) { return base + "-" + std::fmt::int_to_str(0 - tok.delta); };
+    return base;
+};
+
+fun[exp] color_to_tok(c[bor]: Color): str = {
+    var[mut] base: str = "def";
+    if (c.kind == KIND_INDEX) {
+        base = "p" + std::fmt::int_to_str(math::from_u8(c.r));
+    } else if (c.kind == KIND_RGB) {
+        base = format_hex(c);
+    };
+    var t1: int = math::from_u16(c.tone);
+    if (t1 > 0) {
+        var[mut] s: str = base + "/" + std::fmt::int_to_str(t1 - 1);
+        if (c.tone_mode == TONE_MODE_OKLAB) { s = s + ":oklab"; }
+        else if (c.tone_mode == TONE_MODE_OKLCH) { s = s + ":oklch"; }
+        else if (c.tone_mode == TONE_MODE_SRGB) { s = s + ":srgb"; };
+        return s;
+    };
+    return base;
+};

@@ -1,0 +1,670 @@
+// Companion libcolr CLI showcasing color science, conversions, mixing, contrast, and OSC 44xxx.
+
+fun cli_parse_mix_space(name: str): u8 / str = {
+    var low: str = std::strn::to_lower(std::strn::trim(name));
+    if (low == "srgb" or low == "rgb") { return libcolr::MIX_SRGB; };
+    if (low == "linear" or low == "linear-rgb") { return libcolr::MIX_LINEAR_RGB; };
+    if (low == "hsl") { return libcolr::MIX_HSL; };
+    if (low == "lab") { return libcolr::MIX_LAB; };
+    if (low == "lch" or low == "lchab") { return libcolr::MIX_LCHAB; };
+    if (low == "oklab") { return libcolr::MIX_OKLAB; };
+    if (low == "oklch") { return libcolr::MIX_OKLCH; };
+    report "unknown mix space: " + name;
+};
+
+fun cli_parse_hue_mode(name: str): u8 / str = {
+    var low: str = std::strn::to_lower(std::strn::trim(name));
+    if (low == "shorter") { return libcolr::channel::HUE_SHORTER; };
+    if (low == "longer") { return libcolr::channel::HUE_LONGER; };
+    if (low == "increasing") { return libcolr::channel::HUE_INCREASING; };
+    if (low == "decreasing") { return libcolr::channel::HUE_DECREASING; };
+    report "unknown hue mode: " + name;
+};
+
+fun cli_parse_signed_int(raw: str): int / str = {
+    var s: str = std::strn::trim(raw);
+    if (.len(s) == 0) { report "empty integer"; };
+    var[mut] neg: bol = false;
+    var[mut] digits: str = s;
+    if (std::strn::starts_with(s, "-")) {
+        neg = true;
+        digits = std::strn::sub(s, 1, .len(s) - 1);
+    } else if (std::strn::starts_with(s, "+")) {
+        digits = std::strn::sub(s, 1, .len(s) - 1);
+    };
+    var n: int = .len(digits);
+    if (n == 0 or n > 18) { report "invalid integer: " + raw; };
+    var[mut] acc: int = 0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = std::strn::byte_at(digits, i);
+        if (b < 48 or b > 57) { report "invalid integer: " + raw; };
+        acc = (acc * 10) + (b - 48);
+        i = i + 1;
+    };
+    if (neg) { return 0 - acc; };
+    return acc;
+};
+
+fun cli_parse_finite_flt(raw: str): flt / str = {
+    var s: str = std::strn::trim(raw);
+    if (.len(s) == 0) { report "empty number"; };
+    var v: flt = std::strn::parse_flt(s) || report "invalid float: " + raw;
+    if (v != v or (v - v) != 0.0) { report "non-finite float: " + raw; };
+    return v;
+};
+
+fun cli_parse_paint_color(spec: str): libcolr::Color / str = {
+    var low: str = std::strn::to_lower(std::strn::trim(spec));
+    if (low == "def" or low == "default") {
+        return libcolr::color_default();
+    };
+    if (std::strn::starts_with(low, "idx:")) {
+        var tail: str = std::strn::sub(low, 4, .len(low) - 4);
+        var idx_v: int = libcolr::parse_uint_strict(tail);
+        if (idx_v >= 0 and idx_v <= 255) { return libcolr::color_index(idx_v); };
+        report "invalid palette index: " + spec;
+    };
+    if (std::strn::starts_with(low, "color") and .len(low) >= 6) {
+        var tail: str = std::strn::sub(low, 5, .len(low) - 5);
+        var idx_v: int = libcolr::parse_uint_strict(tail);
+        if (idx_v >= 0 and idx_v <= 255) { return libcolr::color_index(idx_v); };
+    };
+    if (std::strn::starts_with(low, "p") and .len(low) >= 2) {
+        var tail: str = std::strn::sub(low, 1, .len(low) - 1);
+        if (libcolr::is_plain_idx_digits(tail)) {
+            var pi: int = libcolr::parse_uint_strict(tail);
+            if (pi >= 0 and pi <= 255) { return libcolr::color_index(pi); };
+        };
+    };
+    if (.len(low) >= 1 and .len(low) <= 2 and libcolr::is_plain_idx_digits(low)) {
+        var bare_i: int = libcolr::parse_uint_strict(low);
+        if (bare_i >= 0 and bare_i <= 99) {
+            return libcolr::color_index(bare_i);
+        };
+    };
+    var c: libcolr::Color = libcolr::parse_colored_spec(spec) || report;
+    return c;
+};
+
+pro cli_swatch(c: libcolr::Color, pol[bor]: libcolr::ColorPolicy): str = {
+    var fg: libcolr::Color = libcolr::color_text_color(c);
+    var cs: libcolr::ColoredString = libcolr::paint("  " + libcolr::format_hex(c) + "  ").color(fg).on_color(c);
+    return cs.render_with(pol);
+};
+
+pro cli_cmd_info(spec: str, pol[bor]: libcolr::ColorPolicy): int = {
+    var c: libcolr::Color = libcolr::parse_color(spec) || on(err) {
+        var _w: str = std::io::write_err("error: " + err + "\n");
+        return 2;
+    };
+    var nm: libcolr::NamedMatch = libcolr::nearest_named_color(c);
+    var hsv: libcolr::model::Hsv = c.to_hsv();
+    var xyz: libcolr::model::Xyz = c.to_xyz();
+    var lum: flt = libcolr::color_luminance(c);
+    var cw: flt = libcolr::color_contrast_ratio(c, libcolr::color_rgb(255, 255, 255));
+    var cb: flt = libcolr::color_contrast_ratio(c, libcolr::color_rgb(0, 0, 0));
+    var _0: str = std::io::echo_str(cli_swatch(c, pol) + "  nearest: " + nm.name + " (dE2000=" + std::fmt::float_to_str(nm.delta_e, 2) + ")");
+    var _1: str = std::io::echo_str("  Hex:        " + libcolr::format_hex(c) + "  (" + libcolr::format_hex_alpha(c) + ")");
+    var _2: str = std::io::echo_str("  RGB:        " + libcolr::format_css_rgb(c));
+    var _3: str = std::io::echo_str("  HSL:        " + libcolr::format_css_hsl(c));
+    var _4: str = std::io::echo_str("  HSV:        hsv(" + std::fmt::float_to_str(hsv.h, 1) + ", " + std::fmt::float_to_str(hsv.s * 100.0, 1) + "%, " + std::fmt::float_to_str(hsv.v * 100.0, 1) + "%)");
+    var _5: str = std::io::echo_str("  HWB:        " + libcolr::format_css_hwb(c));
+    var _6: str = std::io::echo_str("  OKLab:      " + libcolr::format_css_oklab(c));
+    var _7: str = std::io::echo_str("  OKLCh:      " + libcolr::format_css_oklch(c));
+    var _8: str = std::io::echo_str("  Lab (D50):  " + libcolr::format_css_lab(c));
+    var _9: str = std::io::echo_str("  LCh (D50):  " + libcolr::format_css_lch(c));
+    var _10: str = std::io::echo_str("  XYZ (D65):  xyz(" + std::fmt::float_to_str(xyz.x, 4) + ", " + std::fmt::float_to_str(xyz.y, 4) + ", " + std::fmt::float_to_str(xyz.z, 4) + ")");
+    var _11: str = std::io::echo_str("  CMYK:       " + libcolr::format_css_cmyk(c));
+    var _12: str = std::io::echo_str("  X11:        " + libcolr::format_x11_rgb(c));
+    var _13: str = std::io::echo_str("  ANSI 256:   " + std::fmt::int_to_str(libcolr::math::from_u8(libcolr::color_to_ansi256(c))));
+    var _14: str = std::io::echo_str("  Luminance:  " + std::fmt::float_to_str(lum, 4)
+        + "  contrast(white)=" + std::fmt::float_to_str(cw, 2)
+        + "  contrast(black)=" + std::fmt::float_to_str(cb, 2));
+    return 0;
+};
+
+pro cli_cmd_convert(fmt_name: str, spec: str): int = {
+    var c: libcolr::Color = libcolr::parse_color(spec) || on(err) {
+        var _w: str = std::io::write_err("error: " + err + "\n");
+        return 2;
+    };
+    var low: str = std::strn::to_lower(std::strn::trim(fmt_name));
+    if (low == "hex") { var _o: str = std::io::echo_str(libcolr::format_hex(c)); return 0; };
+    if (low == "hex-upper") { var _o: str = std::io::echo_str(libcolr::format_hex_upper(c)); return 0; };
+    if (low == "hex-alpha") { var _o: str = std::io::echo_str(libcolr::format_hex_alpha(c)); return 0; };
+    if (low == "hex-short") { var _o: str = std::io::echo_str(libcolr::format_hex_short(c)); return 0; };
+    if (low == "rgb") { var _o: str = std::io::echo_str(libcolr::format_css_rgb(c)); return 0; };
+    if (low == "rgba") { var _o: str = std::io::echo_str(libcolr::format_css_rgba(c)); return 0; };
+    if (low == "hsl") { var _o: str = std::io::echo_str(libcolr::format_css_hsl(c)); return 0; };
+    if (low == "hsla") { var _o: str = std::io::echo_str(libcolr::format_css_hsla(c)); return 0; };
+    if (low == "hsv") { var _o: str = std::io::echo_str(libcolr::format_css_hsv(c)); return 0; };
+    if (low == "hsva") { var _o: str = std::io::echo_str(libcolr::format_css_hsva(c)); return 0; };
+    if (low == "hwb") { var _o: str = std::io::echo_str(libcolr::format_css_hwb(c)); return 0; };
+    if (low == "oklab") { var _o: str = std::io::echo_str(libcolr::format_css_oklab(c)); return 0; };
+    if (low == "oklch") { var _o: str = std::io::echo_str(libcolr::format_css_oklch(c)); return 0; };
+    if (low == "oklrab") { var _o: str = std::io::echo_str(libcolr::format_oklrab(c)); return 0; };
+    if (low == "oklrch") { var _o: str = std::io::echo_str(libcolr::format_oklrch(c)); return 0; };
+    if (low == "lab") { var _o: str = std::io::echo_str(libcolr::format_css_lab(c)); return 0; };
+    if (low == "lch") { var _o: str = std::io::echo_str(libcolr::format_css_lch(c)); return 0; };
+    if (low == "srgb" or low == "xyz" or low == "xyz-d65" or low == "xyz-d50" or low == "display-p3" or low == "srgb-linear" or low == "a98-rgb" or low == "prophoto-rgb" or low == "rec2020") {
+        var out_c4: str = libcolr::format_css_color4(c, low) || on(err) {
+            var _w: str = std::io::write_err("error: " + err + "\n");
+            return 2;
+        };
+        var _o: str = std::io::echo_str(out_c4);
+        return 0;
+    };
+    if (low == "cmyk") { var _o: str = std::io::echo_str(libcolr::format_css_cmyk(c)); return 0; };
+    if (low == "x11") { var _o: str = std::io::echo_str(libcolr::format_x11_rgb(c)); return 0; };
+    if (low == "ansi-fg") { var _o: str = std::io::echo_str(libcolr::format_ansi_fg_truecolor(c)); return 0; };
+    if (low == "ansi-bg") { var _o: str = std::io::echo_str(libcolr::format_ansi_bg_truecolor(c)); return 0; };
+    if (low == "ansi256-fg") { var _o: str = std::io::echo_str(libcolr::format_ansi_fg_256(c)); return 0; };
+    if (low == "ansi256-bg") { var _o: str = std::io::echo_str(libcolr::format_ansi_bg_256(c)); return 0; };
+    if (low == "ansi256") { var _o: str = std::io::echo_str(std::fmt::int_to_str(libcolr::math::from_u8(libcolr::color_to_ansi256(c)))); return 0; };
+    if (low == "ansi16") { var _o: str = std::io::echo_str(std::fmt::int_to_str(libcolr::math::from_u8(libcolr::color_to_ansi16(c)))); return 0; };
+    var _w: str = std::io::write_err("unknown format: " + fmt_name + "\n");
+    return 2;
+};
+
+pro cli_cmd_contrast(fg_s: str, bg_s: str, pol[bor]: libcolr::ColorPolicy): int = {
+    var fg: libcolr::Color = libcolr::parse_color(fg_s) || on(err) {
+        var _w: str = std::io::write_err("invalid fg: " + err + "\n");
+        return 2;
+    };
+    var bg: libcolr::Color = libcolr::parse_color(bg_s) || on(err) {
+        var _w: str = std::io::write_err("invalid bg: " + err + "\n");
+        return 2;
+    };
+    var ratio: flt = libcolr::color_contrast_ratio(fg, bg);
+    var lc: flt = libcolr::apca_contrast(fg, bg);
+    var sample: libcolr::ColoredString = libcolr::paint("  Aa Bb 123  ").color(fg).on_color(bg).bold();
+    var _0: str = std::io::echo_str(sample.render_with(pol));
+    var _1: str = std::io::echo_str("  WCAG 2.1 ratio: " + std::fmt::float_to_str(ratio, 2) + ":1"
+        + "  AA=" + std::fmt::bol_to_str(libcolr::wcag_aa(fg, bg))
+        + "  AAA=" + std::fmt::bol_to_str(libcolr::wcag_aaa(fg, bg)));
+    var _2: str = std::io::echo_str("  APCA Lc:        " + std::fmt::float_to_str(lc, 1));
+    return 0;
+};
+
+pro cli_cmd_ns_demo(do_reset: bol, force: bol, base_pol[bor]: libcolr::ColorPolicy): int = {
+    var p4: libcolr::NamespacePalette = libcolr::ns_palette_from_accent(4, libcolr::color_rgb(97, 175, 239), true) || on(err) {
+        var _w: str = std::io::write_err(err + "\n");
+        return 1;
+    };
+    var p5: libcolr::NamespacePalette = libcolr::ns_palette_from_accent(5, libcolr::color_rgb(243, 139, 168), true) || on(err) {
+        var _w: str = std::io::write_err(err + "\n");
+        return 1;
+    };
+    var[mut] pol: libcolr::ColorPolicy = base_pol;
+    if (force) { pol = libcolr::policy_term_full(); };
+    var use_ns: bol = pol.enabled and libcolr::caps_has_palette_ns([bor]pol.caps);
+
+    if (use_ns) {
+        var s4: str = libcolr::ns_set_palette([bor]p4) || "";
+        var s5: str = libcolr::ns_retheme([bor]p5) || "";
+        var _0: str = std::io::write(libcolr::sync_wrap(s4 + s5));
+    };
+    var hdr: libcolr::ColoredString = libcolr::paint("libcolr OSC 44100 Namespaces + OSC 44105 Tones + OSC 44101 Opacity").bold().bright_white();
+    var _1: str = std::io::echo_str(hdr.render_with([bor]pol));
+
+    var badge4: libcolr::ColoredString = libcolr::paint("  NS #4 (Blue Theme)  ").ns(4).blue().on_black().bold();
+    var badge5: libcolr::ColoredString = libcolr::paint("  NS #5 (Rose Theme)  ").ns(5).magenta().on_black().bold();
+    var _2: str = std::io::echo_str(badge4.render_with_ns([bor]pol, [bor]p4) + "  " + badge5.render_with_ns([bor]pol, [bor]p5));
+
+    var[mut] ramp: str = "";
+    if (use_ns) { ramp = libcolr::ns_use(4) || ""; };
+    var tones: vec[int] = { 0, 32, 64, 96, 128, 160, 192, 224, 255 };
+    var[mut] i: int = 0;
+    while (i < .len(tones)) {
+        var t: int = tones[i];
+        var[mut] fg_t: int = 240;
+        if (t >= 128) { fg_t = 16; };
+        var cell: libcolr::ColoredString = libcolr::paint(" " + std::fmt::pad_int(t, 3) + " ").ns(4).ansi256(4).tone_oklab(fg_t).on_ansi256(4).on_tone_oklab(t);
+        if (use_ns) {
+            ramp = ramp + cell.clear_ns().render_with([bor]pol);
+        } else {
+            ramp = ramp + cell.render_with_ns([bor]pol, [bor]p4);
+        };
+        i = i + 1;
+    };
+    if (use_ns) { ramp = ramp + libcolr::ns_end(); };
+    var _3: str = std::io::echo_str("OKLab ramp:  " + ramp);
+
+    var[mut] ramp_lch: str = "";
+    if (use_ns) { ramp_lch = libcolr::ns_use(5) || ""; };
+    i = 0;
+    while (i < .len(tones)) {
+        var t: int = tones[i];
+        var[mut] fg_t: int = 240;
+        if (t >= 128) { fg_t = 16; };
+        var cell: libcolr::ColoredString = libcolr::paint(" " + std::fmt::pad_int(t, 3) + " ").ns(5).ansi256(5).tone_oklch(fg_t).on_ansi256(5).on_tone_oklch(t);
+        if (use_ns) {
+            ramp_lch = ramp_lch + cell.clear_ns().render_with([bor]pol);
+        } else {
+            ramp_lch = ramp_lch + cell.render_with_ns([bor]pol, [bor]p5);
+        };
+        i = i + 1;
+    };
+    if (use_ns) { ramp_lch = ramp_lch + libcolr::ns_end(); };
+    var _4: str = std::io::echo_str("OKLCh ramp:  " + ramp_lch);
+
+    var op1: libcolr::ColoredString = libcolr::paint("  bg=35% badge  ").truecolor(230, 240, 255).on_truecolor(137, 180, 250).bg_opacity(35).bold();
+    var op2: libcolr::ColoredString = libcolr::paint("  fg=55% ghost  ").bright_cyan().fg_opacity(55).italic();
+    var _5: str = std::io::echo_str("Opacity:     " + op1.render_with([bor]pol) + "  " + op2.render_with([bor]pol));
+    if (do_reset and use_ns) {
+        var r4: str = libcolr::ns_reset_slot(4) || "";
+        var r5: str = libcolr::ns_reset_slot(5) || "";
+        var _r: str = std::io::write(r4 + r5);
+    };
+    return 0;
+};
+
+pro cli_apply_style_tokens(cs_in: libcolr::ColoredString, spec: str): libcolr::ColoredString / str = {
+    var[mut] cs: libcolr::ColoredString = cs_in;
+    var toks: vec[str] = std::strn::split(spec, ",");
+    var[mut] i: int = 0;
+    while (i < .len(toks)) {
+        var low: str = std::strn::to_lower(std::strn::trim(toks[i]));
+        if (low == "bold") { cs = cs.bold(); }
+        else if (low == "dim" or low == "dimmed") { cs = cs.dimmed(); }
+        else if (low == "italic") { cs = cs.italic(); }
+        else if (low == "underline") { cs = cs.underline(); }
+        else if (low == "double") { cs = cs.underline_double(); }
+        else if (low == "curly") { cs = cs.underline_curly(); }
+        else if (low == "dotted") { cs = cs.underline_dotted(); }
+        else if (low == "dashed") { cs = cs.underline_dashed(); }
+        else if (low == "blink") { cs = cs.blink(); }
+        else if (low == "rapid_blink" or low == "rapid-blink") { cs = cs.rapid_blink(); }
+        else if (low == "reverse" or low == "reversed") { cs = cs.reversed(); }
+        else if (low == "hidden" or low == "invisible") { cs = cs.hidden(); }
+        else if (low == "strike" or low == "strikethrough") { cs = cs.strikethrough(); }
+        else if (low == "overline") { cs = cs.overline(); }
+        else if (.len(low) > 0) { report "unknown style: " + low; };
+        i = i + 1;
+    };
+    return cs;
+};
+
+fun cli_is_known_cmd(cmd: str): bol = {
+    return cmd == "info" or cmd == "convert" or cmd == "contrast"
+    or cmd == "mix" or cmd == "gradient" or cmd == "distinct"
+    or cmd == "tone-ramp" or cmd == "paint" or cmd == "ns-demo" or cmd == "probe";
+};
+
+pro cli_run(): int = {
+    var argc: int = std::os::arg_count();
+    if (argc == 0) {
+        var _h: str = std::io::echo_str(help_text());
+        return 0;
+    };
+    var cmd: str = std::os::arg(0);
+    if (cmd == "--help" or cmd == "-h" or cmd == "help") {
+        var _h: str = std::io::echo_str(help_text());
+        return 0;
+    };
+    if (cmd == "--version" or cmd == "-V" or cmd == "version") {
+        var _v: str = std::io::echo_str(version_text());
+        return 0;
+    };
+    if (not cli_is_known_cmd(cmd)) {
+        var _w: str = std::io::write_err("unknown command: " + cmd + "\n");
+        return 2;
+    };
+    if (argc == 2 and (std::os::arg(1) == "--help" or std::os::arg(1) == "-h")) {
+        var _h: str = std::io::echo_str(help_text());
+        return 0;
+    };
+    var pol: libcolr::ColorPolicy = libcolr::detect_policy();
+
+    if (cmd == "info") {
+        if (argc != 2) { var _w: str = std::io::write_err("usage: libcolr info <color>\n"); return 2; };
+        return cli_cmd_info(std::os::arg(1), [bor]pol);
+    };
+    if (cmd == "convert") {
+        if (argc != 3) { var _w: str = std::io::write_err("usage: libcolr convert <format> <color>\n"); return 2; };
+        return cli_cmd_convert(std::os::arg(1), std::os::arg(2));
+    };
+    if (cmd == "contrast") {
+        if (argc != 3) { var _w: str = std::io::write_err("usage: libcolr contrast <fg> <bg>\n"); return 2; };
+        return cli_cmd_contrast(std::os::arg(1), std::os::arg(2), [bor]pol);
+    };
+    if (cmd == "mix") {
+        if (argc < 3) { var _w: str = std::io::write_err("usage: libcolr mix <c1> <c2> [--space S] [--hue H] [--fraction F]\n"); return 2; };
+        var[mut] sp: u8 = libcolr::MIX_OKLAB;
+        var[mut] hm: u8 = libcolr::channel::HUE_SHORTER;
+        var[mut] frac: flt = 0.5;
+        var[mut] i: int = 3;
+        while (i < argc) {
+            var flag: str = std::os::arg(i);
+            if (flag == "--help" or flag == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (flag != "--space" and flag != "--hue" and flag != "--fraction") {
+                var _w: str = std::io::write_err("unknown flag: " + flag + "\n");
+                return 2;
+            };
+            if (i + 1 >= argc) { var _w: str = std::io::write_err("missing value for " + flag + "\n"); return 2; };
+            var val: str = std::os::arg(i + 1);
+            if (flag == "--space") {
+                sp = cli_parse_mix_space(val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+            } else if (flag == "--hue") {
+                hm = cli_parse_hue_mode(val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+            } else if (flag == "--fraction") {
+                frac = cli_parse_finite_flt(val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+                if (frac < 0.0 or frac > 1.0) { var _w: str = std::io::write_err("invalid --fraction (0.0..1.0)\n"); return 2; };
+            };
+            i = i + 2;
+        };
+        var c1: libcolr::Color = libcolr::parse_color(std::os::arg(1)) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+        var c2: libcolr::Color = libcolr::parse_color(std::os::arg(2)) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+        var mixed: libcolr::Color = libcolr::color_mix_in(c1, c2, frac, sp, hm);
+        var _o: str = std::io::echo_str(cli_swatch(mixed, [bor]pol));
+        return 0;
+    };
+    if (cmd == "gradient") {
+        if (argc < 3) { var _w: str = std::io::write_err("usage: libcolr gradient <c1> <c2> [--steps N] [--space S] [--hue H]\n"); return 2; };
+        var[mut] steps: int = 8;
+        var[mut] sp: u8 = libcolr::MIX_OKLCH;
+        var[mut] hm: u8 = libcolr::channel::HUE_SHORTER;
+        var[mut] i: int = 3;
+        while (i < argc) {
+            var flag: str = std::os::arg(i);
+            if (flag == "--help" or flag == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (flag != "--steps" and flag != "--space" and flag != "--hue") {
+                var _w: str = std::io::write_err("unknown flag: " + flag + "\n");
+                return 2;
+            };
+            if (i + 1 >= argc) { var _w: str = std::io::write_err("missing value for " + flag + "\n"); return 2; };
+            var val: str = std::os::arg(i + 1);
+            if (flag == "--steps") {
+                var sv: int = libcolr::parse_uint_strict(val);
+                if (sv < 2 or sv > 64) { var _w: str = std::io::write_err("invalid --steps (2..64)\n"); return 2; };
+                steps = sv;
+            } else if (flag == "--space") {
+                sp = cli_parse_mix_space(val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+            } else if (flag == "--hue") {
+                hm = cli_parse_hue_mode(val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+            };
+            i = i + 2;
+        };
+        var c1: libcolr::Color = libcolr::parse_color(std::os::arg(1)) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+        var c2: libcolr::Color = libcolr::parse_color(std::os::arg(2)) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+        var stops: vec[libcolr::GradientStop] = { { pos = 0.0, color = c1 }, { pos = 1.0, color = c2 } };
+        var g: libcolr::Gradient = libcolr::gradient_new([mov]stops, sp, hm);
+        var cols: vec[libcolr::Color] = libcolr::gradient_sample_n([bor]g, steps);
+        var[mut] j: int = 0;
+        while (j < .len(cols)) {
+            var _o: str = std::io::echo_str(cli_swatch(cols[j], [bor]pol));
+            j = j + 1;
+        };
+        return 0;
+    };
+    if (cmd == "distinct") {
+        if (argc < 2) { var _w: str = std::io::write_err("usage: libcolr distinct <N> [--seed S] [--metric M]\n"); return 2; };
+        var[mut] opts: libcolr::DistinctOpts = libcolr::distinct_opts_default();
+        var[mut] i: int = 2;
+        while (i < argc) {
+            var flag: str = std::os::arg(i);
+            if (flag == "--help" or flag == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (flag != "--seed" and flag != "--metric") {
+                var _w: str = std::io::write_err("unknown flag: " + flag + "\n");
+                return 2;
+            };
+            if (i + 1 >= argc) { var _w: str = std::io::write_err("missing value for " + flag + "\n"); return 2; };
+            var val: str = std::os::arg(i + 1);
+            if (flag == "--seed") {
+                opts.seed = cli_parse_signed_int(val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+            } else if (flag == "--metric") {
+                var mlow: str = std::strn::to_lower(std::strn::trim(val));
+                if (mlow == "oklab") { opts.metric = libcolr::METRIC_OKLAB; }
+                else if (mlow == "cie76") { opts.metric = libcolr::METRIC_CIE76; }
+                else if (mlow == "ciede2000") { opts.metric = libcolr::METRIC_CIEDE2000; }
+                else { var _w: str = std::io::write_err("unknown metric: " + val + "\n"); return 2; };
+            };
+            i = i + 2;
+        };
+        var n: int = libcolr::parse_uint_strict(std::os::arg(1));
+        if (n < 1 or n > 32) { var _w: str = std::io::write_err("invalid distinct count (1..32)\n"); return 2; };
+        var cols: vec[libcolr::Color] = libcolr::distinct_colors(n, [bor]opts);
+        var[mut] j: int = 0;
+        while (j < .len(cols)) {
+            var _o: str = std::io::echo_str(cli_swatch(cols[j], [bor]pol));
+            j = j + 1;
+        };
+        return 0;
+    };
+    if (cmd == "tone-ramp") {
+        if (argc < 2) { var _w: str = std::io::write_err("usage: libcolr tone-ramp <base> [--mode oklab|oklch|srgb] [--live] [--force]\n"); return 2; };
+        var base_arg: str = std::os::arg(1);
+        var[mut] wire_m: int = libcolr::WIRE_TONE_OKLAB;
+        var[mut] live: bol = false;
+        var[mut] force: bol = false;
+        var[mut] i: int = 2;
+        while (i < argc) {
+            var f: str = std::os::arg(i);
+            if (f == "--help" or f == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (f == "--live") { live = true; }
+            else if (f == "--force") { force = true; }
+            else if (f == "--mode") {
+                if (i + 1 >= argc) { var _w: str = std::io::write_err("missing value for --mode\n"); return 2; };
+                var pm: int = libcolr::parse_tone_mode(std::os::arg(i + 1));
+                if (pm < 0) { var _w: str = std::io::write_err("invalid tone mode\n"); return 2; };
+                wire_m = pm;
+                i = i + 1;
+            } else {
+                var _w: str = std::io::write_err("unknown flag: " + f + "\n");
+                return 2;
+            };
+            i = i + 1;
+        };
+        var[mut] use_pol: libcolr::ColorPolicy = pol;
+        if (force) { use_pol = libcolr::policy_term_full(); };
+        if (live) {
+            var raw_low: str = std::strn::to_lower(std::strn::trim(base_arg));
+            var is_scoped_fg_bg: bol = raw_low == "fg" or raw_low == "bg";
+            var is_def: bol = raw_low == "def" or raw_low == "default";
+            var[mut] base_c: libcolr::Color = libcolr::color_default();
+            if (not is_scoped_fg_bg and not is_def) {
+                var[mut] idx_s: str = raw_low;
+                if (std::strn::starts_with(idx_s, "idx:")) {
+                    idx_s = std::strn::sub(idx_s, 4, .len(idx_s) - 4);
+                } else if (std::strn::starts_with(idx_s, "color")) {
+                    idx_s = std::strn::sub(idx_s, 5, .len(idx_s) - 5);
+                } else if (std::strn::starts_with(idx_s, "p") or std::strn::starts_with(idx_s, "c")) {
+                    idx_s = std::strn::sub(idx_s, 1, .len(idx_s) - 1);
+                };
+                if (not libcolr::is_plain_idx_digits(idx_s)) {
+                    var _w: str = std::io::write_err("invalid palette base for --live (0..255, pN, idx:N, colorN, def, fg, bg): " + base_arg + "\n");
+                    return 2;
+                };
+                var idx: int = libcolr::parse_uint_strict(idx_s);
+                if (idx < 0 or idx > 255) {
+                    var _w: str = std::io::write_err("invalid palette base for --live (0..255, pN, idx:N, colorN, def, fg, bg): " + base_arg + "\n");
+                    return 2;
+                };
+                base_c = libcolr::color_index(idx);
+            };
+            var[mut] line: str = "";
+            var tm_u8: u8 = libcolr::wire_tone_to_u8(wire_m);
+            var[mut] k: int = 0;
+            while (k <= 8) {
+                var t: int = (k * 255) / 8;
+                var[mut] fg_t: int = 240;
+                if (t >= 128) { fg_t = 16; };
+                var label: str = " " + std::fmt::pad_int(t, 3) + " ";
+                if (is_scoped_fg_bg) {
+                    var fg_sp: str = raw_low + "/" + std::fmt::int_to_str(fg_t);
+                    var bg_sp: str = raw_low + "/" + std::fmt::int_to_str(t);
+                    var c: libcolr::ColoredString = libcolr::paint(label).scoped_tone_spec(fg_sp, bg_sp, wire_m);
+                    line = line + c.render_with([bor]use_pol);
+                } else {
+                    var c: libcolr::ColoredString = libcolr::paint(label)
+                    .with_fg(base_c.with_tone_mode(fg_t, tm_u8))
+                    .with_bg(base_c.with_tone_mode(t, tm_u8));
+                    line = line + c.render_with([bor]use_pol);
+                };
+                k = k + 1;
+            };
+            var _o: str = std::io::echo_str(line);
+            return 0;
+        };
+        var c: libcolr::Color = libcolr::parse_color(base_arg) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+        var cols: vec[libcolr::Color] = libcolr::tone_ramp_colors(c, 9, wire_m);
+        var[mut] j: int = 0;
+        while (j < .len(cols)) {
+            var _o: str = std::io::echo_str(cli_swatch(cols[j], [bor]use_pol));
+            j = j + 1;
+        };
+        return 0;
+    };
+    if (cmd == "paint") {
+        if (argc < 2) { var _w: str = std::io::write_err("usage: libcolr paint <text> [--fg C] [--bg C] [--style S] ...\n"); return 2; };
+        var[mut] text_idx: int = 1;
+        if (std::os::arg(1) == "--") {
+            if (argc < 3) { var _w: str = std::io::write_err("usage: libcolr paint [--] <text> [--fg C] ...\n"); return 2; };
+            text_idx = 2;
+        };
+        var[mut] cs: libcolr::ColoredString = libcolr::paint(std::os::arg(text_idx));
+        var[mut] force: bol = false;
+        var[mut] tmode: u8 = libcolr::TONE_MODE_DEFAULT;
+        var[mut] bg_tmode: u8 = libcolr::TONE_MODE_DEFAULT;
+        var[mut] has_tmode: bol = false;
+        var[mut] has_bg_tmode: bol = false;
+        var[mut] fg_tone_v: int = 0 - 1;
+        var[mut] bg_tone_v: int = 0 - 1;
+        var[mut] i: int = text_idx + 1;
+        while (i < argc) {
+            var flag: str = std::os::arg(i);
+            if (flag == "--help" or flag == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (flag == "--force") {
+                force = true;
+            } else if (flag == "--fg" or flag == "--bg" or flag == "--ns"
+                or flag == "--tone" or flag == "--bg-tone"
+                or flag == "--tone-mode" or flag == "--bg-tone-mode"
+                or flag == "--fg-alpha" or flag == "--bg-alpha" or flag == "--style") {
+                if (i + 1 >= argc) { var _w: str = std::io::write_err("missing value for " + flag + "\n"); return 2; };
+                var val: str = std::os::arg(i + 1);
+                if (flag == "--fg") {
+                    var c: libcolr::Color = cli_parse_paint_color(val) || on(err) { var _w: str = std::io::write_err("invalid --fg: " + err + "\n"); return 2; };
+                    cs = cs.with_fg(c);
+                } else if (flag == "--bg") {
+                    var c: libcolr::Color = cli_parse_paint_color(val) || on(err) { var _w: str = std::io::write_err("invalid --bg: " + err + "\n"); return 2; };
+                    cs = cs.with_bg(c);
+                } else if (flag == "--ns") {
+                    var slot: int = libcolr::parse_uint_strict(val);
+                    if (not libcolr::ns_slot_valid(slot)) { var _w: str = std::io::write_err("invalid --ns slot (must be 0 or 2..31)\n"); return 2; };
+                    cs = cs.ns(slot);
+                } else if (flag == "--tone") {
+                    var tv: int = libcolr::parse_uint_strict(val);
+                    if (tv < 0 or tv > 255) { var _w: str = std::io::write_err("invalid --tone (0..255)\n"); return 2; };
+                    fg_tone_v = tv;
+                } else if (flag == "--bg-tone") {
+                    var tv: int = libcolr::parse_uint_strict(val);
+                    if (tv < 0 or tv > 255) { var _w: str = std::io::write_err("invalid --bg-tone (0..255)\n"); return 2; };
+                    bg_tone_v = tv;
+                } else if (flag == "--tone-mode") {
+                    var pm: int = libcolr::parse_tone_mode(val);
+                    if (pm < 0) { var _w: str = std::io::write_err("invalid --tone-mode\n"); return 2; };
+                    tmode = libcolr::wire_tone_to_u8(pm);
+                    has_tmode = true;
+                } else if (flag == "--bg-tone-mode") {
+                    var pm: int = libcolr::parse_tone_mode(val);
+                    if (pm < 0) { var _w: str = std::io::write_err("invalid --bg-tone-mode\n"); return 2; };
+                    bg_tmode = libcolr::wire_tone_to_u8(pm);
+                    has_bg_tmode = true;
+                } else if (flag == "--fg-alpha") {
+                    var pct: int = libcolr::parse_uint_strict(val);
+                    if (pct < 0 or pct > 100) { var _w: str = std::io::write_err("invalid --fg-alpha (0..100)\n"); return 2; };
+                    cs = cs.fg_opacity(pct);
+                } else if (flag == "--bg-alpha") {
+                    var pct: int = libcolr::parse_uint_strict(val);
+                    if (pct < 0 or pct > 100) { var _w: str = std::io::write_err("invalid --bg-alpha (0..100)\n"); return 2; };
+                    cs = cs.bg_opacity(pct);
+                } else if (flag == "--style") {
+                    cs = cli_apply_style_tokens(cs, val) || on(err) { var _w: str = std::io::write_err(err + "\n"); return 2; };
+                };
+                i = i + 1;
+            } else {
+                var _w: str = std::io::write_err("unknown flag: " + flag + "\n");
+                return 2;
+            };
+            i = i + 1;
+        };
+        if (has_tmode and fg_tone_v < 0) {
+            var _w: str = std::io::write_err("--tone-mode requires --tone\n");
+            return 2;
+        };
+        if (has_bg_tmode and bg_tone_v < 0) {
+            var _w: str = std::io::write_err("--bg-tone-mode requires --bg-tone\n");
+            return 2;
+        };
+        if (fg_tone_v >= 0) {
+            cs = cs.with_fg(cs.style.fg.with_tone_mode(fg_tone_v, tmode));
+        };
+        if (bg_tone_v >= 0) {
+            cs = cs.with_bg(cs.style.bg.with_tone_mode(bg_tone_v, bg_tmode));
+        };
+        if (force) {
+            var fp: libcolr::ColorPolicy = libcolr::policy_term_full();
+            var _o: str = std::io::echo_str(cs.render_with([bor]fp));
+        } else {
+            var _o: str = std::io::echo_str(cs.render_with([bor]pol));
+        };
+        return 0;
+    };
+    if (cmd == "ns-demo") {
+        var[mut] do_reset: bol = false;
+        var[mut] force: bol = false;
+        var[mut] i: int = 1;
+        while (i < argc) {
+            var f: str = std::os::arg(i);
+            if (f == "--help" or f == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (f == "--reset") { do_reset = true; }
+            else if (f == "--force") { force = true; }
+            else {
+                var _w: str = std::io::write_err("unknown flag: " + f + "\n");
+                return 2;
+            };
+            i = i + 1;
+        };
+        return cli_cmd_ns_demo(do_reset, force, [bor]pol);
+    };
+    if (cmd == "probe") {
+        var[mut] live: bol = false;
+        var[mut] i: int = 1;
+        while (i < argc) {
+            var f: str = std::os::arg(i);
+            if (f == "--help" or f == "-h") { var _h: str = std::io::echo_str(help_text()); return 0; };
+            if (f == "--live") { live = true; }
+            else {
+                var _w: str = std::io::write_err("unknown flag: " + f + "\n");
+                return 2;
+            };
+            i = i + 1;
+        };
+        var[mut] caps: libcolr::TermCaps = pol.caps;
+        if (live) {
+            caps = libcolr::probe_term_caps_ms(120);
+        };
+        var _0: str = std::io::echo_str("enabled=" + std::fmt::bol_to_str(pol.enabled)
+            + " profile=" + libcolr::profile_name(pol.profile)
+            + " isatty=" + std::fmt::bol_to_str(std::term::isatty(std::term::STDOUT)));
+        var _1: str = std::io::echo_str("env TERM=" + std::os::env("TERM")
+            + " COLORTERM=" + std::os::env("COLORTERM")
+            + " NO_COLOR=" + std::os::env("NO_COLOR")
+            + " CLICOLOR=" + std::os::env("CLICOLOR")
+            + " CLICOLOR_FORCE=" + std::os::env("CLICOLOR_FORCE")
+            + " FORCE_COLOR=" + std::os::env("FORCE_COLOR")
+            + " TERM_EXT_OSC=" + std::os::env("TERM_EXT_OSC")
+            + " NO_OSC44XXX=" + std::os::env("NO_OSC44XXX"));
+        var _2: str = std::io::echo_str("osc44xxx available=" + std::fmt::bol_to_str(caps.available)
+            + " 44100=" + std::fmt::int_to_str(libcolr::math::from_u8(caps.v44100_palette_ns))
+            + " 44101=" + std::fmt::int_to_str(libcolr::math::from_u8(caps.v44101_opacity))
+            + " 44105=" + std::fmt::int_to_str(libcolr::math::from_u8(caps.v44105_tones))
+            + " 44001=" + std::fmt::int_to_str(libcolr::math::from_u8(caps.v44001_cell_query))
+            + " text=" + std::fmt::bol_to_str(caps.v44001_text));
+        return 0;
+    };
+
+    var _w: str = std::io::write_err("unknown command: " + cmd + "\n");
+    return 2;
+};

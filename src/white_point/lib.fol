@@ -1,0 +1,120 @@
+// CIE 1931 standard illuminants, chromaticity conversion, and Kelvin CCT helpers.
+
+use math: loc = {"../math"};
+
+typ[exp] WhitePoint: rec = {
+    x: flt,
+    y: flt,
+    z: flt,
+};
+
+typ[exp] Chromaticity: rec = {
+    x: flt,
+    y: flt,
+};
+
+fun[exp] wp(x: flt, y: flt, z: flt): WhitePoint = {
+    return { x = x, y = y, z = z };
+};
+
+fun[exp] from_xy(x: flt, y: flt): WhitePoint = {
+    if (math::abs_flt(y) < 0.000000000001) {
+        return { x = 0.0, y = 0.0, z = 0.0 };
+    };
+    return {
+        x = x / y,
+        y = 1.0,
+        z = (1.0 - x - y) / y,
+    };
+};
+
+fun[exp] to_xy(w: WhitePoint): Chromaticity = {
+    var sum: flt = w.x + w.y + w.z;
+    if (math::abs_flt(sum) < 0.000000000001) {
+        return { x = 0.0, y = 0.0 };
+    };
+    return { x = w.x / sum, y = w.y / sum };
+};
+
+// CIE 1931 2-degree standard illuminants (Y = 1.0).
+fun[exp] d50(): WhitePoint = { return { x = 0.96422, y = 1.0, z = 0.82521 }; };
+fun[exp] d55(): WhitePoint = { return { x = 0.95682, y = 1.0, z = 0.92149 }; };
+fun[exp] d65(): WhitePoint = { return { x = 0.95047, y = 1.0, z = 1.08883 }; };
+fun[exp] d75(): WhitePoint = { return { x = 0.94972, y = 1.0, z = 1.22638 }; };
+fun[exp] ill_a(): WhitePoint = { return { x = 1.09850, y = 1.0, z = 0.35585 }; };
+fun[exp] ill_b(): WhitePoint = { return { x = 0.99072, y = 1.0, z = 0.85223 }; };
+fun[exp] ill_c(): WhitePoint = { return { x = 0.98074, y = 1.0, z = 1.18232 }; };
+fun[exp] ill_e(): WhitePoint = { return { x = 1.0, y = 1.0, z = 1.0 }; };
+fun[exp] f2(): WhitePoint = { return { x = 0.99186, y = 1.0, z = 0.67393 }; };
+fun[exp] f7(): WhitePoint = { return { x = 0.95041, y = 1.0, z = 1.08747 }; };
+fun[exp] f11(): WhitePoint = { return { x = 1.00962, y = 1.0, z = 0.64350 }; };
+fun[exp] icc_d50(): WhitePoint = { return { x = 0.9642, y = 1.0, z = 0.8249 }; };
+
+// Kang et al. (2002) Planckian locus approximation for 1667K..25000K.
+fun[exp] cct_to_xy(kelvin: flt): Chromaticity = {
+    var t: flt = math::clamp_flt(kelvin, 1667.0, 25000.0);
+    var t2: flt = t * t;
+    var t3: flt = t2 * t;
+    var[mut] xc: flt = 0.0;
+    if (t <= 4000.0) {
+        xc = ((0.0 - 266123900.0) / t3) - (234358.9 / t2) + (877.6956 / t) + 0.179910;
+    } else {
+        xc = ((0.0 - 3025846900.0) / t3) + (2107037.9 / t2) + (222.6347 / t) + 0.240390;
+    };
+    var x2: flt = xc * xc;
+    var x3: flt = x2 * xc;
+    var[mut] yc: flt = 0.0;
+    if (t <= 2222.0) {
+        yc = ((0.0 - 1.1063814) * x3) - (1.34811020 * x2) + (2.18555832 * xc) - 0.20219683;
+    } else if (t <= 4000.0) {
+        yc = ((0.0 - 0.9549476) * x3) - (1.37418593 * x2) + (2.09137015 * xc) - 0.16748867;
+    } else {
+        yc = (3.0817580 * x3) - (5.87338670 * x2) + (3.75112997 * xc) - 0.37001483;
+    };
+    return { x = xc, y = yc };
+};
+
+fun[exp] cct_to_xyz(kelvin: flt): WhitePoint = {
+    var ch: Chromaticity = cct_to_xy(kelvin);
+    return from_xy(ch.x, ch.y);
+};
+
+// McCamy (1992) correlated color temperature inverse approximation.
+fun[exp] xy_to_cct_mccamy(x: flt, y: flt): flt = {
+    var denom: flt = y - 0.1858;
+    if (math::abs_flt(denom) < 0.0000001) { return 6500.0; };
+    var n: flt = (x - 0.3320) / denom;
+    var n2: flt = n * n;
+    var n3: flt = n2 * n;
+    return ((0.0 - 449.0) * n3) + (3525.0 * n2) - (6823.3 * n) + 5520.33;
+};
+
+// Hernandez-Andres et al. (1999) inverse CCT approximation for 3000K..50000K+.
+fun[exp] xy_to_cct_hernandez(x: flt, y: flt): flt = {
+    var denom: flt = y - 0.1735;
+    if (math::abs_flt(denom) < 0.0000001) { return 6500.0; };
+    var n: flt = (x - 0.3366) / denom;
+    var cct: flt = (0.0 - 949.86315)
+    + (6253.80338 * .exp((0.0 - n) / 0.92159))
+    + (28.70599 * .exp((0.0 - n) / 0.20039))
+    + (0.00004 * .exp((0.0 - n) / 0.07125));
+    if (cct > 50000.0) {
+        var denom2: flt = y - 0.1691;
+        if (math::abs_flt(denom2) < 0.0000001) { return cct; };
+        var n2: flt = (x - 0.3356) / denom2;
+        return 36284.48953
+        + (0.00228 * .exp((0.0 - n2) / 0.07861))
+        + .exp((0.0 - 81.19680574) - (n2 / 0.01543));
+    };
+    return cct;
+};
+
+fun[exp] xyz_to_cct(w: WhitePoint): flt = {
+    var ch: Chromaticity = to_xy(w);
+    var mc: flt = xy_to_cct_mccamy(ch.x, ch.y);
+    if (mc <= 3500.0) { return mc; };
+    var ha: flt = xy_to_cct_hernandez(ch.x, ch.y);
+    if (mc >= 5000.0) { return ha; };
+    var blend: flt = math::smoothstep(3500.0, 5000.0, mc);
+    return math::lerp(mc, ha, blend);
+};

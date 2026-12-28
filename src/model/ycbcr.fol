@@ -1,0 +1,83 @@
+// YCbCr video/broadcast color models (Rec.601, Rec.709, Rec.2020, JPEG) in full & studio range.
+
+typ[exp] YCbCrModel: ent = {
+    con Rec601;
+    con Rec709;
+    con Rec2020;
+    con Jpeg;
+};
+
+typ[exp] YCbCrRange: ent = {
+    con Full;
+    con Studio;
+};
+
+typ[exp] YCbCr()(ColorModel, GamutCheck): rec = {
+    y: flt,
+    cb: flt,
+    cr: flt,
+};
+
+fun[exp] ycbcr_new(y: flt, cb: flt, cr: flt): YCbCr = {
+    return { y = y, cb = cb, cr = cr };
+};
+
+fun ycbcr_weights(model: YCbCrModel): math::Vec3 = {
+    when(model) {
+        is(YCbCrModel::Rec601) { return math::vec3(0.299, 0.587, 0.114); }
+        is(YCbCrModel::Jpeg) { return math::vec3(0.299, 0.587, 0.114); }
+        is(YCbCrModel::Rec709) { return math::vec3(0.2126, 0.7152, 0.0722); }
+        is(YCbCrModel::Rec2020) { return math::vec3(0.2627, 0.6780, 0.0593); }
+    };
+};
+
+fun[exp] rgb_to_ycbcr(c: Rgb, model: YCbCrModel, range: YCbCrRange): YCbCr = {
+    var k: math::Vec3 = ycbcr_weights(model);
+    var kr: flt = k.x;
+    var kg: flt = k.y;
+    var kb: flt = k.z;
+    var y_full: flt = (kr * c.r) + (kg * c.g) + (kb * c.b);
+    var cb_full: flt = 0.5 * ((c.b - y_full) / (1.0 - kb));
+    var cr_full: flt = 0.5 * ((c.r - y_full) / (1.0 - kr));
+    when(range) {
+        is(YCbCrRange::Full) {
+            return { y = y_full, cb = cb_full + 0.5, cr = cr_full + 0.5 };
+        }
+        is(YCbCrRange::Studio) {
+            var ys: flt = (16.0 / 255.0) + ((219.0 / 255.0) * y_full);
+            var cbs: flt = (128.0 / 255.0) + ((224.0 / 255.0) * cb_full);
+            var crs: flt = (128.0 / 255.0) + ((224.0 / 255.0) * cr_full);
+            return { y = ys, cb = cbs, cr = crs };
+        }
+    };
+};
+
+fun[exp] ycbcr_to_rgb(c: YCbCr, model: YCbCrModel, range: YCbCrRange): Rgb = {
+    var k: math::Vec3 = ycbcr_weights(model);
+    var kr: flt = k.x;
+    var kg: flt = k.y;
+    var kb: flt = k.z;
+    var[mut] y_full: flt = c.y;
+    var[mut] cb_full: flt = c.cb - 0.5;
+    var[mut] cr_full: flt = c.cr - 0.5;
+    when(range) {
+        is(YCbCrRange::Full) { }
+        is(YCbCrRange::Studio) {
+            y_full = (c.y - (16.0 / 255.0)) * (255.0 / 219.0);
+            cb_full = (c.cb - (128.0 / 255.0)) * (255.0 / 224.0);
+            cr_full = (c.cr - (128.0 / 255.0)) * (255.0 / 224.0);
+        }
+    };
+    var r: flt = y_full + (2.0 * (1.0 - kr) * cr_full);
+    var b: flt = y_full + (2.0 * (1.0 - kb) * cb_full);
+    var g: flt = (y_full - (kr * r) - (kb * b)) / kg;
+    return { r = r, g = g, b = b };
+};
+
+fun[exp] (YCbCr)to_srgb_vec(): math::Vec3 = {
+    return ycbcr_to_rgb(self, YCbCrModel::Rec601, YCbCrRange::Full).to_srgb_vec();
+};
+
+fun[exp] (YCbCr)in_gamut(): bol = {
+    return ycbcr_to_rgb(self, YCbCrModel::Rec601, YCbCrRange::Full).in_gamut();
+};

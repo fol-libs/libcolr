@@ -1,0 +1,392 @@
+// Unit tests for math, Mat3, transfer encodings, white points, adaptation, working spaces, and color models.
+
+fun approx(a: flt, b: flt, eps: flt): bol = {
+    return libcolr::math::abs_flt(a - b) <= eps;
+};
+
+pro[exp] run_math_and_models_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // 1. Mat3 inverse identity (M * M^-1 == I).
+    var m: libcolr::math::Mat3 = libcolr::math::mat3(
+        2.0, 1.0, 0.0,
+        0.0, 3.0, 1.0,
+        1.0, 0.0, 2.0,
+    );
+    var minv: libcolr::math::Mat3 = libcolr::math::mat3_invert([bor]m) || libcolr::math::mat3_identity();
+    var prod: libcolr::math::Mat3 = libcolr::math::mat3_mul_mat([bor]m, [bor]minv);
+    bad = bad + expect_true("mat3 inverse diagonal", approx(prod.m00, 1.0, 0.000001) and approx(prod.m11, 1.0, 0.000001) and approx(prod.m22, 1.0, 0.000001));
+    bad = bad + expect_true("mat3 inverse off-diag", approx(prod.m01, 0.0, 0.000001) and approx(prod.m12, 0.0, 0.000001) and approx(prod.m20, 0.0, 0.000001));
+
+    // 2. All 10 transfer functions round-trip.
+    var encs: vec[libcolr::encoding::TransferKind] = {
+        libcolr::encoding::TransferKind::Linear,
+        libcolr::encoding::TransferKind::Srgb,
+        libcolr::encoding::TransferKind::Gamma(2.2),
+        libcolr::encoding::TransferKind::Rec709,
+        libcolr::encoding::TransferKind::Rec2020,
+        libcolr::encoding::TransferKind::AdobeRgb,
+        libcolr::encoding::TransferKind::ProPhotoRgb,
+        libcolr::encoding::TransferKind::Bt2100Pq,
+        libcolr::encoding::TransferKind::Bt2100Hlg,
+        libcolr::encoding::TransferKind::Log,
+    };
+    var[mut] enc_ok: bol = true;
+    var[mut] ei: int = 0;
+    while (ei < .len(encs)) {
+        var k: libcolr::encoding::TransferKind = encs[ei];
+        var v: flt = 0.37;
+        var rt: flt = libcolr::encoding::decode_channel(libcolr::encoding::encode_channel(v, [bor]k), [bor]k);
+        if (not approx(rt, v, 0.0005)) { enc_ok = false; };
+        ei = ei + 1;
+    };
+    bad = bad + expect_true("all 10 transfer encodings round-trip", enc_ok);
+
+    // 3. White points, CCT, and all 5 chromatic adaptation transforms.
+    var d65: libcolr::white_point::WhitePoint = libcolr::white_point::d65();
+    var d50: libcolr::white_point::WhitePoint = libcolr::white_point::d50();
+    var cct_d65: flt = libcolr::white_point::xyz_to_cct(d65);
+    bad = bad + expect_true("D65 CCT near 6504K", approx(cct_d65, 6504.0, 20.0));
+    var methods: vec[libcolr::adapt::AdaptMethod] = {
+        libcolr::adapt::AdaptMethod::Bradford,
+        libcolr::adapt::AdaptMethod::VonKries,
+        libcolr::adapt::AdaptMethod::XyzScaling,
+        libcolr::adapt::AdaptMethod::Cat02,
+        libcolr::adapt::AdaptMethod::Cat16,
+    };
+    var[mut] adapt_ok: bol = true;
+    var[mut] ai: int = 0;
+    while (ai < .len(methods)) {
+        var am: libcolr::adapt::AdaptMethod = methods[ai];
+        var v0: libcolr::math::Vec3 = libcolr::math::vec3(0.41, 0.21, 0.02);
+        var v50: libcolr::math::Vec3 = libcolr::adapt::adapt_xyz(v0, d65, d50, am);
+        var v65: libcolr::math::Vec3 = libcolr::adapt::adapt_xyz(v50, d50, d65, am);
+        if (not approx(v65.x, v0.x, 0.0001) or not approx(v65.y, v0.y, 0.0001) or not approx(v65.z, v0.z, 0.0001)) {
+            adapt_ok = false;
+        };
+        ai = ai + 1;
+    };
+    bad = bad + expect_true("all 5 chromatic adaptation transforms round-trip", adapt_ok);
+
+    // 4. Working RGB spaces (sRGB <-> DisplayP3, AdobeRGB, ProPhoto, Rec2020, ACEScg).
+    var srgb_sp: libcolr::space::RgbSpace = libcolr::space::space_srgb();
+    var p3_sp: libcolr::space::RgbSpace = libcolr::space::space_display_p3();
+    var pro_sp: libcolr::space::RgbSpace = libcolr::space::space_prophoto_rgb();
+    var rec2020_sp: libcolr::space::RgbSpace = libcolr::space::space_rec2020();
+    var aces_sp: libcolr::space::RgbSpace = libcolr::space::space_aces_cg();
+    var sample_v: libcolr::math::Vec3 = libcolr::math::vec3(0.8, 0.35, 0.2);
+    var p3_rt: libcolr::math::Vec3 = libcolr::space::convert_rgb_space(
+        libcolr::space::convert_rgb_space(sample_v, [bor]srgb_sp, [bor]p3_sp, libcolr::adapt::AdaptMethod::Bradford),
+        [bor]p3_sp, [bor]srgb_sp, libcolr::adapt::AdaptMethod::Bradford,
+    );
+    var pro_rt: libcolr::math::Vec3 = libcolr::space::convert_rgb_space(
+        libcolr::space::convert_rgb_space(sample_v, [bor]srgb_sp, [bor]pro_sp, libcolr::adapt::AdaptMethod::Bradford),
+        [bor]pro_sp, [bor]srgb_sp, libcolr::adapt::AdaptMethod::Bradford,
+    );
+    var r2020_rt: libcolr::math::Vec3 = libcolr::space::convert_rgb_space(
+        libcolr::space::convert_rgb_space(sample_v, [bor]srgb_sp, [bor]rec2020_sp, libcolr::adapt::AdaptMethod::Bradford),
+        [bor]rec2020_sp, [bor]srgb_sp, libcolr::adapt::AdaptMethod::Bradford,
+    );
+    var aces_rt: libcolr::math::Vec3 = libcolr::space::convert_rgb_space(
+        libcolr::space::convert_rgb_space(sample_v, [bor]srgb_sp, [bor]aces_sp, libcolr::adapt::AdaptMethod::Bradford),
+        [bor]aces_sp, [bor]srgb_sp, libcolr::adapt::AdaptMethod::Bradford,
+    );
+    bad = bad + expect_true("DisplayP3/ProPhoto/Rec2020/ACEScg round-trips",
+        approx(p3_rt.x, 0.8, 0.001) and approx(pro_rt.x, 0.8, 0.002)
+        and approx(r2020_rt.y, 0.35, 0.001) and approx(aces_rt.z, 0.2, 0.002));
+
+    // Premultiply, unpremultiply, and W3C blend modes.
+    var pm_in: libcolr::channel::RgbaCh = { r = 0.8, g = 0.4, b = 0.2, a = 0.5 };
+    var pm_rt: libcolr::channel::RgbaCh = libcolr::channel::unpremultiply(libcolr::channel::premultiply(pm_in));
+    var comp: libcolr::channel::RgbaCh = libcolr::channel::composite(
+        { r = 1.0, g = 0.0, b = 0.0, a = 0.5 },
+        { r = 0.0, g = 0.0, b = 1.0, a = 1.0 },
+        libcolr::channel::BLEND_SOURCE_OVER,
+    );
+    bad = bad + expect_true("premultiply round-trip and SourceOver alpha composite",
+        approx(pm_rt.r, 0.8, 0.001) and approx(pm_rt.b, 0.2, 0.001)
+        and approx(comp.r, 0.5, 0.001) and approx(comp.b, 0.5, 0.001) and approx(comp.a, 1.0, 0.001));
+
+    // Device-dependent and device-independent model round-trips.
+    var ref_c: libcolr::model::Rgb = libcolr::model::rgb_new(0.82, 0.38, 0.24);
+    var r_rgi: libcolr::model::Rgb = libcolr::model::rgi_to_rgb(libcolr::model::rgb_to_rgi(ref_c));
+    var r_hsv: libcolr::model::Rgb = libcolr::model::hsv_to_rgb(libcolr::model::rgb_to_hsv(ref_c));
+    var r_hsl: libcolr::model::Rgb = libcolr::model::hsl_to_rgb(libcolr::model::rgb_to_hsl(ref_c));
+    var r_hsi: libcolr::model::Rgb = libcolr::model::hsi_to_rgb(libcolr::model::rgb_to_hsi(ref_c));
+    var r_ehsi: libcolr::model::Rgb = libcolr::model::ehsi_to_rgb(libcolr::model::rgb_to_ehsi(ref_c));
+    var r_hwb: libcolr::model::Rgb = libcolr::model::hwb_to_rgb(libcolr::model::rgb_to_hwb(ref_c));
+    var r_y601: libcolr::model::Rgb = libcolr::model::ycbcr_to_rgb(
+        libcolr::model::rgb_to_ycbcr(ref_c, libcolr::model::YCbCrModel::Rec601, libcolr::model::YCbCrRange::Full),
+        libcolr::model::YCbCrModel::Rec601, libcolr::model::YCbCrRange::Full,
+    );
+    var r_y709s: libcolr::model::Rgb = libcolr::model::ycbcr_to_rgb(
+        libcolr::model::rgb_to_ycbcr(ref_c, libcolr::model::YCbCrModel::Rec709, libcolr::model::YCbCrRange::Studio),
+        libcolr::model::YCbCrModel::Rec709, libcolr::model::YCbCrRange::Studio,
+    );
+    var r_cmyk: libcolr::model::Rgb = libcolr::model::cmyk_to_rgb(libcolr::model::rgb_to_cmyk(ref_c));
+    var r_xyz: libcolr::model::Rgb = libcolr::model::xyz_to_rgb(libcolr::model::rgb_to_xyz(ref_c));
+    var r_xyy: libcolr::model::Rgb = libcolr::model::xyz_to_rgb(libcolr::model::xyy_to_xyz(libcolr::model::xyz_to_xyy(libcolr::model::rgb_to_xyz(ref_c), d65)));
+    var r_lms: libcolr::model::Rgb = libcolr::model::xyz_to_rgb(libcolr::model::lms_to_xyz(libcolr::model::xyz_to_lms(libcolr::model::rgb_to_xyz(ref_c), libcolr::model::LmsModel::HuntPointerEstevez), libcolr::model::LmsModel::HuntPointerEstevez));
+    var r_lab: libcolr::model::Rgb = libcolr::model::lab_to_rgb(libcolr::model::rgb_to_lab(ref_c));
+    var r_lchab: libcolr::model::Rgb = libcolr::model::lab_to_rgb(libcolr::model::lchab_to_lab(libcolr::model::lab_to_lchab(libcolr::model::rgb_to_lab(ref_c))));
+    var r_luv: libcolr::model::Rgb = libcolr::model::luv_to_rgb(libcolr::model::rgb_to_luv(ref_c));
+    var r_lchuv: libcolr::model::Rgb = libcolr::model::luv_to_rgb(libcolr::model::lchuv_to_luv(libcolr::model::luv_to_lchuv(libcolr::model::rgb_to_luv(ref_c))));
+    var r_oklab: libcolr::model::Rgb = libcolr::model::oklab_to_rgb(libcolr::model::rgb_to_oklab(ref_c));
+    var r_oklch: libcolr::model::Rgb = libcolr::model::oklch_to_rgb(libcolr::model::rgb_to_oklch(ref_c));
+    var r_oklrch: libcolr::model::Rgb = libcolr::model::oklrch_to_rgb(libcolr::model::rgb_to_oklrch(ref_c));
+
+    bad = bad + expect_true("device-dependent models (Rgi/Hsv/Hsl/Hsi/eHsi/Hwb/YCbCr/Cmyk) round-trip",
+        approx(r_rgi.r, ref_c.r, 0.001) and approx(r_hsv.g, ref_c.g, 0.001)
+        and approx(r_hsl.b, ref_c.b, 0.001) and approx(r_hsi.r, ref_c.r, 0.002)
+        and approx(r_ehsi.g, ref_c.g, 0.002) and approx(r_hwb.b, ref_c.b, 0.001)
+        and approx(r_y601.r, ref_c.r, 0.001) and approx(r_y709s.g, ref_c.g, 0.001)
+        and approx(r_cmyk.b, ref_c.b, 0.001));
+    bad = bad + expect_true("device-independent models (Xyz/xyY/Lms/Lab/Lchab/Luv/Lchuv/Oklab/Oklch/Oklrch) round-trip",
+        approx(r_xyz.r, ref_c.r, 0.001) and approx(r_xyy.g, ref_c.g, 0.001)
+        and approx(r_lms.b, ref_c.b, 0.001) and approx(r_lab.r, ref_c.r, 0.001)
+        and approx(r_lchab.g, ref_c.g, 0.001) and approx(r_luv.b, ref_c.b, 0.001)
+        and approx(r_lchuv.r, ref_c.r, 0.001) and approx(r_oklab.g, ref_c.g, 0.001)
+        and approx(r_oklch.b, ref_c.b, 0.001) and approx(r_oklrch.r, ref_c.r, 0.002));
+
+    // Ottosson OKLab reference vector: pure sRGB red (1,0,0) -> L≈0.62796, a≈0.22486, b≈0.12585.
+    var ok_red: libcolr::model::Oklab = libcolr::model::rgb_to_oklab(libcolr::model::rgb_new(1.0, 0.0, 0.0));
+    bad = bad + expect_true("OKLab pure red matches Ottosson reference",
+        approx(ok_red.l, 0.62796, 0.0005) and approx(ok_red.a, 0.22486, 0.0005) and approx(ok_red.b, 0.12585, 0.0005));
+
+    // EHsi (60..120), Porter-Duff, non-separable blends, CCT continuity, gamut mapping, and in_gamut checks.
+    var eh_hi: libcolr::model::Rgb = libcolr::model::rgb_new(0.3, 0.95, 0.2);
+    var eh_rt: libcolr::model::Rgb = libcolr::model::ehsi_to_rgb(libcolr::model::rgb_to_ehsi(eh_hi));
+    var eh_b2: libcolr::model::Rgb = libcolr::model::ehsi_to_rgb(libcolr::model::ehsi_new(95.0, 1.0, 0.8));
+    bad = bad + expect_true("EHsi round-trips & stays in gamut for hues in (60..120)",
+        approx(eh_rt.r, eh_hi.r, 0.002) and approx(eh_rt.g, eh_hi.g, 0.002) and approx(eh_rt.b, eh_hi.b, 0.002)
+        and eh_b2.in_gamut());
+
+    var pd_src: libcolr::channel::RgbaCh = { r = 1.0, g = 0.0, b = 0.0, a = 0.5 };
+    var pd_dst: libcolr::channel::RgbaCh = { r = 0.0, g = 0.0, b = 1.0, a = 0.5 };
+    var pd_clr: libcolr::channel::RgbaCh = libcolr::channel::porter_duff(pd_src, pd_dst, libcolr::channel::PD_CLEAR);
+    var pd_xor: libcolr::channel::RgbaCh = libcolr::channel::porter_duff(pd_src, pd_dst, libcolr::channel::PD_XOR);
+    var pd_in: libcolr::channel::RgbaCh = libcolr::channel::porter_duff(pd_src, pd_dst, libcolr::channel::PD_SOURCE_IN);
+    var bl_lum: libcolr::channel::RgbaCh = libcolr::channel::blend(
+        { r = 0.8, g = 0.8, b = 0.8, a = 1.0 },
+        { r = 0.1, g = 0.2, b = 0.9, a = 1.0 },
+        libcolr::channel::BLEND_LUMINOSITY,
+    );
+    bad = bad + expect_true("W3C Porter-Duff & non-separable luminosity blend",
+        approx(pd_clr.a, 0.0, 0.0001) and approx(pd_xor.a, 0.5, 0.001)
+        and approx(pd_in.a, 0.25, 0.001) and bl_lum.b > bl_lum.r);
+
+    var wp20k: libcolr::white_point::WhitePoint = libcolr::white_point::cct_to_xyz(20000.0);
+    var cct20k: flt = libcolr::white_point::xyz_to_cct(wp20k);
+    var cct_lo: flt = libcolr::white_point::xyz_to_cct(libcolr::white_point::cct_to_xyz(6495.0));
+    var cct_hi: flt = libcolr::white_point::xyz_to_cct(libcolr::white_point::cct_to_xyz(6505.0));
+    bad = bad + expect_true("Hernandez-Andres inverse CCT tracks 20000K and is continuous at 6500K",
+        cct20k > 18000.0 and cct20k < 22000.0 and libcolr::math::abs_flt(cct_hi - cct_lo) < 25.0);
+
+    var r16: libcolr::model::Rgb16 = libcolr::model::rgb_to_rgb16(ref_c);
+    var r16_rt: libcolr::model::Rgb = libcolr::model::rgb16_to_rgb(r16);
+    var gm_p3: libcolr::math::Vec3 = libcolr::space::gamut_map_oklch(0.65, 0.40, 29.0, [bor]p3_sp);
+    var gm_srgb: libcolr::math::Vec3 = libcolr::space::gamut_map_oklch(0.65, 0.40, 29.0, [bor]srgb_sp);
+    bad = bad + expect_true("Rgb16 round-trip & OKLCH gamut mapping stays in [0,1]",
+        approx(r16_rt.r, ref_c.r, 0.0002) and libcolr::space::in_gamut_rgb(gm_p3) and libcolr::space::in_gamut_rgb(gm_srgb));
+
+    var zero_wp: libcolr::white_point::WhitePoint = libcolr::white_point::wp(0.0, 0.0, 0.0);
+    var safe_lab: libcolr::model::Lab = libcolr::model::xyz_to_lab_wp(libcolr::model::xyz_new(0.5, 0.5, 0.5), zero_wp);
+    var safe_luv: libcolr::model::Luv = libcolr::model::xyz_to_luv_wp(libcolr::model::xyz_new(0.5, 0.5, 0.5), zero_wp);
+    bad = bad + expect_true("zero white-point div-by-zero guards return finite zero",
+        approx(safe_lab.l, 0.0, 0.0001) and approx(safe_luv.l, 0.0, 0.0001));
+
+    var hsi_oog: libcolr::model::Hsi = libcolr::model::hsi_new(0.0, 1.0, 0.9);
+    var okc_oog: libcolr::model::Oklch = libcolr::model::oklch_new(0.95, 0.4, 140.0);
+    var okr_oog: libcolr::model::Oklrch = libcolr::model::oklrch_new(0.95, 0.4, 140.0);
+    var okrab_oog: libcolr::model::Oklrab = libcolr::model::oklrab_new(0.95, 0.35, 0.35);
+    var lch_oog: libcolr::model::Lchab = libcolr::model::lchab_new(90.0, 120.0, 140.0);
+    var luv_oog: libcolr::model::Lchuv = libcolr::model::lchuv_new(90.0, 140.0, 140.0);
+    bad = bad + expect_true("in_gamut rejects out-of-gamut Hsi, Oklch, Oklrab, Oklrch, Lchab, Lchuv",
+        not hsi_oog.in_gamut() and not okc_oog.in_gamut() and not okr_oog.in_gamut()
+        and not okrab_oog.in_gamut() and not lch_oog.in_gamut() and not luv_oog.in_gamut());
+
+    var okrc_gam: libcolr::Color = libcolr::color_from_oklrch(libcolr::model::oklrch_new(0.7, 0.45, 29.0));
+    var p3_gam: libcolr::Color = libcolr::color_from_display_p3(1.0, 0.0, 0.0);
+    var high_c: libcolr::math::Vec3 = libcolr::space::gamut_map_oklch(0.6, 50000.0, 30.0, [bor]srgb_sp);
+    bad = bad + expect_true("color_from_oklrch, color_from_display_p3, and huge-chroma OKLCH stay vivid and in gamut",
+        okrc_gam.kind == libcolr::KIND_RGB and libcolr::math::from_u8(okrc_gam.r) > 150
+        and p3_gam.kind == libcolr::KIND_RGB and libcolr::math::from_u8(p3_gam.r) > 200
+        and libcolr::space::in_gamut_rgb(high_c) and high_c.x > high_c.z + 0.3);
+
+    var nan_v: flt = 0.0 / 0.0;
+    var nan_mat: libcolr::math::Mat3 = libcolr::math::mat3(nan_v, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    var wd_big: flt = libcolr::math::wrap_deg(10000000000000000000000.0);
+    var hwb_hi: libcolr::model::Rgb = libcolr::model::hwb_to_rgb(libcolr::model::hwb_new(0.0, 1.5, 0.5));
+    var lin_rt: libcolr::model::Rgb = libcolr::model::linear_rgb_to_srgb(libcolr::model::srgb_to_linear_rgb(ref_c));
+    var hsv_nan: libcolr::model::Hsv = { h = nan_v, s = 0.5, v = 0.5 };
+    bad = bad + expect_true("NaN/overflow guards, Luv/XyY/Rgi/Hsv in_gamut, HWB w+b>=1 normalization, and LinearRgb",
+        approx(libcolr::math::clamp_flt(nan_v, 0.2, 0.8), 0.2, 0.0001)
+        and check(libcolr::math::mat3_invert([bor]nan_mat))
+        and wd_big >= 0.0 and wd_big < 360.0
+        and approx(hwb_hi.r, 0.75, 0.001)
+        and approx(lin_rt.r, ref_c.r, 0.0005)
+        and not libcolr::model::luv_new(0.0 - 50.0, 500.0, 0.0 - 500.0).in_gamut()
+        and not libcolr::model::luv_new(0.0, 100.0, 100.0).in_gamut()
+        and not libcolr::model::lchuv_new(0.0 - 50.0, 500.0, 120.0).in_gamut()
+        and not libcolr::model::xyy_new(5.0, 0.0, 100.0).in_gamut()
+        and not libcolr::model::rgi_new(5.0, 0.0 - 3.0, 0.0).in_gamut()
+        and not hsv_nan.in_gamut());
+
+    var inf_v: flt = 1.0 / 0.0;
+    var srgb_sp2: libcolr::space::RgbSpace = libcolr::space::space_srgb();
+    var gm_nan_c: libcolr::math::Vec3 = libcolr::space::gamut_map_oklch(0.5, nan_v, 30.0, [bor]srgb_sp2);
+    var gm_inf_c: libcolr::math::Vec3 = libcolr::space::gamut_map_oklch(0.5, inf_v, 30.0, [bor]srgb_sp2);
+    var gm_huge: libcolr::math::Vec3 = libcolr::space::gamut_map_oklab_to_lin_srgb(0.5, 1000000000000000000000.0, 0.0, 16);
+    var gm_inf_ab: libcolr::math::Vec3 = libcolr::space::gamut_map_oklab_to_lin_srgb(0.5, inf_v, 0.0, 16);
+    var deg_sp: libcolr::space::RgbSpace = libcolr::space::custom_rgb_space(0.3, 0.3, 0.3, 0.3, 0.3, 0.3, libcolr::white_point::d65(), libcolr::encoding::TransferKind::Linear);
+    var hsi_nan: libcolr::model::Hsi = { h = nan_v, s = 0.5, i = 0.5 };
+    var gamma_inf: libcolr::encoding::TransferKind = libcolr::encoding::TransferKind::Gamma(inf_v);
+    var enc_inf: flt = libcolr::encoding::encode_channel(0.0, [bor]gamma_inf);
+    var de_badk: flt = libcolr::lab_delta_e_ciede2000_k(libcolr::model::lab_new(50.0, 0.0, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 0.0, 0.0, 0.0);
+    var de_cmc0: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, 0.0, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 0.0, 0.0);
+    bad = bad + expect_true("gamut_map NaN/inf/overflow, singular custom_rgb_space, Hsi NaN, Gamma(inf), zero deltaE weights",
+        approx(gm_nan_c.x, gm_nan_c.y, 0.002) and approx(gm_nan_c.y, gm_nan_c.z, 0.002)
+        and gm_inf_c.x == gm_inf_c.x and gm_inf_c.x > gm_inf_c.z
+        and gm_huge.x == gm_huge.x and gm_huge.x > gm_huge.z
+        and gm_inf_ab.x == gm_inf_ab.x and gm_inf_ab.x > gm_inf_ab.z
+        and approx(deg_sp.to_xyz.m00, 1.0, 0.0001) and approx(deg_sp.from_xyz.m00, 1.0, 0.0001)
+        and not hsi_nan.in_gamut()
+        and approx(enc_inf, 0.0, 0.0001)
+        and de_badk == de_badk and approx(de_badk, 0.0, 0.0001)
+        and de_cmc0 == de_cmc0 and approx(de_cmc0, 0.0, 0.0001)
+        and libcolr::oklch_gamut_u24(1.0, 0.2, 0.1) == 0xFFFFFF
+        and libcolr::oklch_gamut_u24(0.0, 0.2, 0.1) == 0x000000
+        and libcolr::u24_lighten(0xFF0000, 1.0) == 0xFFFFFF
+        and libcolr::u24_darken(0x0000FF, 1.0) == 0x000000
+        and libcolr::u24_saturate(0x112233, nan_v) == 0x112233
+        and libcolr::u24_rotate(0x112233, inf_v) == 0x112233);
+
+    var neg_c_rgb: libcolr::model::Rgb = libcolr::model::oklch_to_rgb_gamut({ l = 0.6, c = 0.0 - 0.2, h = 30.0 });
+    var inf_c0: libcolr::model::Rgb = libcolr::model::oklch_to_rgb_gamut({ l = 0.5, c = inf_v, h = 0.0 });
+    var big10: flt = 10000000000.0;
+    var big40: flt = (big10 * big10) * (big10 * big10);
+    var big80: flt = big40 * big40;
+    var big160: flt = big80 * big80;
+    var big200: flt = big160 * big40;
+    var big308: flt = big200 * big80 * (big10 * big10) * 100000000.0;
+    var hwb_big: libcolr::model::Rgb = libcolr::model::hwb_to_rgb({ h = 0.0, w = big308, b = big308 });
+    var hwb_inf: libcolr::model::Rgb = libcolr::model::hwb_to_rgb({ h = 0.0, w = inf_v, b = 0.0 });
+    var hwb_nan: libcolr::model::Rgb = libcolr::model::hwb_to_rgb({ h = 0.0, w = nan_v, b = 0.5 });
+    var clip_hi: libcolr::math::Vec3 = libcolr::space::clip_perceptual(libcolr::math::vec3(big160, big160, big160), [bor]srgb_sp2);
+    var gm_it0: libcolr::math::Vec3 = libcolr::space::gamut_map_oklab_to_lin_srgb(0.628, 0.35, 0.0, 0);
+    var hyp_big: flt = libcolr::math::hypot2(big200, big200);
+    var tiny309: flt = (1.0 / big308) / 10.0;
+    var gamma_tiny: libcolr::encoding::TransferKind = libcolr::encoding::TransferKind::Gamma(tiny309);
+    var enc_tiny: flt = libcolr::encoding::encode_channel(1.0, [bor]gamma_tiny);
+    var de_big_l: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(big200, 0.0, 0.0), libcolr::model::lab_new(big200, 0.0, 0.0));
+    var de_big_c: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(50.0, big80, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0));
+    var de_cmc_big: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, big80, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 2.0, 1.0);
+    var de_94_big: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(50.0, big160, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), false);
+    var neg_h_u24: int = libcolr::oklch_from_hue_u24(0.6, 0.0 - 0.2, 1.0, 0.0, 0.0);
+    var green_c: libcolr::Color = libcolr::color_rgb(0, 255, 0);
+    var green_lit: libcolr::Color = green_c.lighten(nan_v);
+    var green_rot: libcolr::Color = green_c.rotate_hue(inf_v);
+    var pd_src2: libcolr::channel::RgbaCh = { r = 1.0, g = 0.0, b = 0.0, a = 1.0 };
+    var pd_dst2: libcolr::channel::RgbaCh = { r = 0.0, g = 0.0, b = 1.0, a = 1.0 };
+    var pd_over: libcolr::channel::RgbaCh = libcolr::channel::porter_duff(pd_src2, pd_dst2, libcolr::channel::PD_DESTINATION_OVER);
+    var bl_scr: libcolr::channel::RgbaCh = libcolr::channel::blend(pd_src2, pd_dst2, libcolr::channel::BLEND_SCREEN);
+    var bl_mul: libcolr::channel::RgbaCh = libcolr::channel::blend(pd_src2, pd_dst2, libcolr::channel::BLEND_MULTIPLY);
+    bad = bad + expect_true("R5 polar gamut, hwb overflow/inf, clip_perceptual HDR, hypot2/deltaE scale, Gamma subnormal, Color NaN guards",
+        approx(neg_c_rgb.r, neg_c_rgb.g, 0.002) and approx(neg_c_rgb.g, neg_c_rgb.b, 0.002)
+        and inf_c0.r > inf_c0.g + 0.2
+        and approx(hwb_big.r, 0.5, 0.001) and approx(hwb_inf.r, 1.0, 0.001) and hwb_nan.r == hwb_nan.r
+        and approx(clip_hi.x, 1.0, 0.001) and approx(clip_hi.y, 1.0, 0.001) and approx(clip_hi.z, 1.0, 0.001)
+        and gm_it0.x > gm_it0.y + 0.2
+        and hyp_big == hyp_big and (hyp_big - hyp_big) == 0.0 and hyp_big > big200
+        and approx(enc_tiny, 1.0, 0.0001)
+        and approx(de_big_l, 0.0, 0.0001)
+        and de_big_c == de_big_c and de_cmc_big == de_cmc_big and de_94_big == de_94_big
+        and libcolr::u24_r(neg_h_u24) == libcolr::u24_g(neg_h_u24)
+        and libcolr::u24_readable_fg(0x000000, 0xFF111111, 0xFFEEEEEE) == 0xEEEEEE
+        and libcolr::color_eq([bor]green_lit, [bor]green_c)
+        and libcolr::color_eq([bor]green_rot, [bor]green_c)
+        and approx(libcolr::math::wrap_deg(0.0 - 0.0), 0.0, 0.0001)
+        and approx(pd_over.b, 1.0, 0.001)
+        and approx(bl_scr.r, 1.0, 0.001) and approx(bl_scr.b, 1.0, 0.001)
+        and approx(bl_mul.r, 0.0, 0.001) and approx(bl_mul.b, 0.0, 0.001));
+
+    var fm_neg_big: flt = libcolr::math::fmod_pos(0.0 - (1.1 * big308), big308);
+    var de2k_same308: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(big308, 0.0, 0.0), libcolr::model::lab_new(big308, 0.0, 0.0));
+    var de2k_c308: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(50.0, big308, 0.0), libcolr::model::lab_new(50.0, 0.9 * big308, 0.0));
+    var de2k_opp308: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(50.0, big308, 0.0), libcolr::model::lab_new(50.0, 0.0 - big308, 0.0));
+    var de94_opp308: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(50.0, big308, 0.0), libcolr::model::lab_new(50.0, 0.0 - big308, 0.0), false);
+    var decmc_opp308: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, big308, 0.0), libcolr::model::lab_new(50.0, 0.0 - big308, 0.0), 2.0, 1.0);
+    var big15: flt = 1.5 * big308;
+    var de94_2d_same: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(50.0, big15, big15), false);
+    var de94_2d_opp: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(50.0, 0.0 - big15, 0.0 - big15), false);
+    var de2k_2d_l: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(51.0, big15, big15));
+    var de2k_2d_opp: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(50.0, 0.0 - big15, 0.0 - big15));
+    var decmc_2d_same: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(50.0, big15, big15), 2.0, 1.0);
+    var de94_lopp: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(big15, 0.0, 0.0), libcolr::model::lab_new(0.0 - big15, 0.0, 0.0), true);
+    var de2k_lopp: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(big15, 0.0, 0.0), libcolr::model::lab_new(0.0 - big15, 0.0, 0.0));
+    var decmc_lopp: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(big15, 0.0, 0.0), libcolr::model::lab_new(0.0 - big15, 0.0, 0.0), 2.0, 1.0);
+    var de2k_nan: flt = libcolr::lab_delta_e_ciede2000(libcolr::model::lab_new(nan_v, 0.0, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0));
+    var de2k_wt_l: flt = libcolr::lab_delta_e_ciede2000_k(libcolr::model::lab_new(0.0, 0.0, 0.0), libcolr::model::lab_new(big15, 0.0, 0.0), 200.0, 1.0, 1.0);
+    var de2k_wt_c: flt = libcolr::lab_delta_e_ciede2000_k(libcolr::model::lab_new(50.0, big15, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 1.0, 50.0, 1.0);
+    var decmc_eqh: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, 0.0, 10.0), libcolr::model::lab_new(50.0, 0.0, big15), 2.0, 1.0);
+    var decmc_wt: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, big15, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 1.0, big15);
+    var big20: flt = big10 * big10;
+    var decmc_nocanc: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, 1.0, 0.0), libcolr::model::lab_new(50.0, 0.0 - big20, 0.0), 1.0, big20);
+    var tiny308: flt = 1.0 / big308;
+    var de2k_smallkh: flt = libcolr::lab_delta_e_ciede2000_k(libcolr::model::lab_new(50.0, 100.0, 0.0), libcolr::model::lab_new(50.0, 100.0, 0.000000000001), 1.0, 1.0, tiny308);
+    var decmc_inf_l: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(inf_v, 0.0, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 1.0, 1.0);
+    var decmc_inf_c: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, inf_v, 0.0), libcolr::model::lab_new(50.0, 0.0, 0.0), 1.0, 1.0);
+    var sub_min: flt = tiny308 / 2000000000000000.0;
+    var decmc_subl: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(0.0, 0.0, 0.0), libcolr::model::lab_new(sub_min, 0.0, 0.0), sub_min, 1.0);
+    var decmc_subc: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, 0.0, 0.0), libcolr::model::lab_new(50.0, sub_min, 0.0), 1.0, sub_min);
+    var de2k_rt_neg: flt = libcolr::lab_delta_e_ciede2000_k(
+        libcolr::model::lab_new(50.0, 0.0, 0.0 - 1000000.0),
+        libcolr::model::lab_new(50.0, 347296.35533386066, 0.0 - 1969615.506024416),
+        1.0,
+        7.407297669664153 * tiny308,
+        9.533942739214205 * tiny308,
+    );
+    var de76_nan: flt = libcolr::lab_delta_e_cie76(libcolr::model::lab_new(big15, big15, nan_v), libcolr::model::lab_new(0.0, 0.0, 0.0));
+    var de94_nan: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(big308, nan_v, 0.0), libcolr::model::lab_new(0.0 - big308, 0.0, 0.0), false);
+    var dehy_nan: flt = libcolr::lab_delta_e_hyab(libcolr::model::lab_new(50.0, big308, nan_v), libcolr::model::lab_new(50.0, 0.0 - big308, 0.0));
+    var decmc_nan: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, nan_v, 0.0), libcolr::model::lab_new(51.0, 0.0, 0.0), sub_min, 1.0);
+    var de94_naninf: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(50.0, 0.0, 0.0), libcolr::model::lab_new(50.0, nan_v, inf_v), false);
+    var decmc_naninf: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, nan_v, inf_v), libcolr::model::lab_new(50.0, 0.0, 0.0), 1.0, 1.0);
+    var de94_fin_inf: flt = libcolr::lab_delta_e_cie94(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(50.0, inf_v, 0.0), false);
+    var decmc_fin_inf: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, big15, big15), libcolr::model::lab_new(50.0, inf_v, 0.0), 1.0, 1.0);
+    var big300: flt = big200 * big80 * big20;
+    var decmc_sm1: flt = libcolr::lab_delta_e_cmc(libcolr::model::lab_new(50.0, 1.0, 1.0), libcolr::model::lab_new(50.0, 0.0 - big15, 0.0 - big15), 1.0, big300);
+    var big154: flt = big80 * big40 * big20 * big10 * 10000.0;
+    bad = bad + expect_true("R7 DBL_MAX-scale fmod_pos and CIEDE2000/CIE94/CMC overflow safety",
+        fm_neg_big > (0.8 * big308) and fm_neg_big < big308
+        and approx(de2k_same308, 0.0, 0.0001)
+        and de2k_c308 > 2.0 and de2k_c308 < 3.0
+        and approx(de2k_opp308, 215.9, 1.0)
+        and approx(de94_opp308, 133.3333, 0.01)
+        and decmc_opp308 == decmc_opp308 and (decmc_opp308 - decmc_opp308) == 0.0
+        and approx(de94_2d_same, 0.0, 0.0001)
+        and approx(de94_2d_opp, 133.3333, 0.01)
+        and approx(de2k_2d_l, 0.9992, 0.002)
+        and approx(de2k_2d_opp, 99.79, 0.5)
+        and approx(decmc_2d_same, 0.0, 0.0001)
+        and de94_lopp == de94_lopp and (de94_lopp - de94_lopp) == 0.0 and de94_lopp > big308
+        and de2k_lopp == de2k_lopp and (de2k_lopp - de2k_lopp) == 0.0 and de2k_lopp > big308
+        and decmc_lopp == decmc_lopp and (decmc_lopp - decmc_lopp) == 0.0 and decmc_lopp > (0.5 * big308)
+        and de2k_nan != de2k_nan
+        and de76_nan != de76_nan and de94_nan != de94_nan and dehy_nan != dehy_nan and decmc_nan != decmc_nan
+        and de94_naninf != de94_naninf and decmc_naninf != decmc_naninf
+        and de94_fin_inf == inf_v and decmc_fin_inf == inf_v
+        and decmc_sm1 > (4.5 * big154) and decmc_sm1 < (5.3 * big154)
+        and approx(de2k_wt_l, 0.6667, 0.002)
+        and approx(de2k_wt_c, 0.8889, 0.002)
+        and decmc_eqh == decmc_eqh and (decmc_eqh - decmc_eqh) == 0.0 and decmc_eqh > big308
+        and approx(decmc_wt, 0.1815, 0.002)
+        and decmc_nocanc > 28000000000.0 and decmc_nocanc < 29000000000.0
+        and de2k_smallkh == de2k_smallkh and (de2k_smallkh - de2k_smallkh) == 0.0 and de2k_smallkh > big200
+        and decmc_inf_l == inf_v and decmc_inf_c == inf_v
+        and approx(decmc_subl, 1.9569, 0.002)
+        and approx(decmc_subc, 1.5674, 0.002)
+        and de2k_rt_neg == de2k_rt_neg and (de2k_rt_neg - de2k_rt_neg) == 0.0 and de2k_rt_neg > big308);
+
+    return bad;
+};

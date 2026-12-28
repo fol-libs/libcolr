@@ -1,0 +1,155 @@
+// Working RGB color spaces, primary-to-XYZ derivation, and cross-space conversion.
+
+use math: loc = {"../math"};
+use encoding: loc = {"../encoding"};
+use white_point: loc = {"../white_point"};
+use adapt: loc = {"../adapt"};
+
+typ[exp] RgbSpace: rec = {
+    rx: flt,
+    ry: flt,
+    gx: flt,
+    gy: flt,
+    bx: flt,
+    by: flt,
+    wp: white_point::WhitePoint,
+    transfer: encoding::TransferKind,
+    to_xyz: math::Mat3,
+    from_xyz: math::Mat3,
+};
+
+fun flt_is_finite(v: flt): bol = {
+    return v == v and (v - v) == 0.0;
+};
+
+// Derive RGB <-> XYZ 3x3 matrices from CIE xy primaries and reference white point (Lindbloom).
+fun[exp] custom_rgb_space(
+    rx: flt, ry: flt,
+    gx: flt, gy: flt,
+    bx: flt, by: flt,
+    wp: white_point::WhitePoint,
+    transfer: encoding::TransferKind,
+): RgbSpace = {
+    var id: math::Mat3 = math::mat3_identity();
+    var finite_ok: bol = flt_is_finite(rx) and flt_is_finite(ry)
+    and flt_is_finite(gx) and flt_is_finite(gy)
+    and flt_is_finite(bx) and flt_is_finite(by)
+    and flt_is_finite(wp.x) and flt_is_finite(wp.y) and flt_is_finite(wp.z);
+    if (not finite_ok
+        or math::abs_flt(ry) < 0.000000000001
+        or math::abs_flt(gy) < 0.000000000001
+        or math::abs_flt(by) < 0.000000000001) {
+        return {
+            rx = rx, ry = ry, gx = gx, gy = gy, bx = bx, by = by,
+            wp = wp, transfer = transfer, to_xyz = id, from_xyz = id,
+        };
+    };
+    var xr: flt = rx / ry;
+    var zr: flt = (1.0 - rx - ry) / ry;
+    var xg: flt = gx / gy;
+    var zg: flt = (1.0 - gx - gy) / gy;
+    var xb: flt = bx / by;
+    var zb: flt = (1.0 - bx - by) / by;
+    var prim: math::Mat3 = math::mat3(
+        xr, xg, xb,
+        1.0, 1.0, 1.0,
+        zr, zg, zb,
+    );
+    var prim_inv: math::Mat3 = math::mat3_invert([bor]prim) || on(_e) {
+        return {
+            rx = rx, ry = ry, gx = gx, gy = gy, bx = bx, by = by,
+            wp = wp, transfer = transfer, to_xyz = id, from_xyz = id,
+        };
+    };
+    var s: math::Vec3 = math::mat3_mul_vec([bor]prim_inv, math::vec3(wp.x, wp.y, wp.z));
+    var to_xyz: math::Mat3 = math::mat3(
+        s.x * xr, s.y * xg, s.z * xb,
+        s.x, s.y, s.z,
+        s.x * zr, s.y * zg, s.z * zb,
+    );
+    var from_xyz: math::Mat3 = math::mat3_invert([bor]to_xyz) || on(_e) {
+        return {
+            rx = rx, ry = ry, gx = gx, gy = gy, bx = bx, by = by,
+            wp = wp, transfer = transfer, to_xyz = id, from_xyz = id,
+        };
+    };
+    return {
+        rx = rx, ry = ry,
+        gx = gx, gy = gy,
+        bx = bx, by = by,
+        wp = wp,
+        transfer = transfer,
+        to_xyz = to_xyz,
+        from_xyz = from_xyz,
+    };
+};
+
+fun[exp] space_srgb(): RgbSpace = {
+    return custom_rgb_space(0.64, 0.33, 0.30, 0.60, 0.15, 0.06, white_point::d65(), encoding::TransferKind::Srgb);
+};
+
+fun[exp] space_linear_srgb(): RgbSpace = {
+    return custom_rgb_space(0.64, 0.33, 0.30, 0.60, 0.15, 0.06, white_point::d65(), encoding::TransferKind::Linear);
+};
+
+fun[exp] space_display_p3(): RgbSpace = {
+    return custom_rgb_space(0.68, 0.32, 0.265, 0.69, 0.15, 0.06, white_point::d65(), encoding::TransferKind::Srgb);
+};
+
+fun[exp] space_adobe_rgb(): RgbSpace = {
+    return custom_rgb_space(0.64, 0.33, 0.21, 0.71, 0.15, 0.06, white_point::d65(), encoding::TransferKind::AdobeRgb);
+};
+
+fun[exp] space_prophoto_rgb(): RgbSpace = {
+    return custom_rgb_space(0.7347, 0.2653, 0.1596, 0.8404, 0.0366, 0.0001, white_point::d50(), encoding::TransferKind::ProPhotoRgb);
+};
+
+fun[exp] space_rec709(): RgbSpace = {
+    return custom_rgb_space(0.64, 0.33, 0.30, 0.60, 0.15, 0.06, white_point::d65(), encoding::TransferKind::Rec709);
+};
+
+fun[exp] space_rec2020(): RgbSpace = {
+    return custom_rgb_space(0.708, 0.292, 0.170, 0.797, 0.131, 0.046, white_point::d65(), encoding::TransferKind::Rec2020);
+};
+
+fun[exp] space_aces_cg(): RgbSpace = {
+    var d60: white_point::WhitePoint = white_point::from_xy(0.32168, 0.33767);
+    return custom_rgb_space(0.713, 0.293, 0.165, 0.830, 0.128, 0.044, d60, encoding::TransferKind::Linear);
+};
+
+fun[exp] rgb_to_xyz(rgb: math::Vec3, sp[bor]: RgbSpace): math::Vec3 = {
+    var lin: math::Vec3 = math::vec3(
+        encoding::decode_channel(rgb.x, [bor]sp.transfer),
+        encoding::decode_channel(rgb.y, [bor]sp.transfer),
+        encoding::decode_channel(rgb.z, [bor]sp.transfer),
+    );
+    return math::mat3_mul_vec([bor]sp.to_xyz, lin);
+};
+
+fun[exp] xyz_to_rgb(xyz: math::Vec3, sp[bor]: RgbSpace): math::Vec3 = {
+    var lin: math::Vec3 = math::mat3_mul_vec([bor]sp.from_xyz, xyz);
+    return math::vec3(
+        encoding::encode_channel(lin.x, [bor]sp.transfer),
+        encoding::encode_channel(lin.y, [bor]sp.transfer),
+        encoding::encode_channel(lin.z, [bor]sp.transfer),
+    );
+};
+
+fun wp_eq(a: white_point::WhitePoint, b: white_point::WhitePoint): bol = {
+    return math::abs_flt(a.x - b.x) < 0.000001
+    and math::abs_flt(a.y - b.y) < 0.000001
+    and math::abs_flt(a.z - b.z) < 0.000001;
+};
+
+fun[exp] convert_rgb_space(
+    rgb: math::Vec3,
+    src[bor]: RgbSpace,
+    dst[bor]: RgbSpace,
+    method: adapt::AdaptMethod,
+): math::Vec3 = {
+    var[mut] xyz: math::Vec3 = rgb_to_xyz(rgb, src);
+    if (not wp_eq(src.wp, dst.wp)) {
+        xyz = adapt::adapt_xyz(xyz, src.wp, dst.wp, method);
+    };
+    return xyz_to_rgb(xyz, dst);
+};

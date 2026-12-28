@@ -1,0 +1,151 @@
+// Perceptual OKLab, OKLCh, and Ottosson toe-corrected OKLrab / OKLrch color models.
+
+typ[exp] Oklab()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    a: flt,
+    b: flt,
+};
+
+typ[exp] Oklch()(ColorModel, GamutCheck): rec = {
+    l: flt,
+    c: flt,
+    h: flt,
+};
+
+typ[exp] Oklrab()(ColorModel, GamutCheck): rec = {
+    lr: flt,
+    a: flt,
+    b: flt,
+};
+
+typ[exp] Oklrch()(ColorModel, GamutCheck): rec = {
+    lr: flt,
+    c: flt,
+    h: flt,
+};
+
+fun[exp] oklab_new(l: flt, a: flt, b: flt): Oklab = { return { l = l, a = a, b = b }; };
+fun[exp] oklch_new(l: flt, c: flt, h: flt): Oklch = { return { l = l, c = c, h = math::wrap_deg(h) }; };
+fun[exp] oklrab_new(lr: flt, a: flt, b: flt): Oklrab = { return { lr = lr, a = a, b = b }; };
+fun[exp] oklrch_new(lr: flt, c: flt, h: flt): Oklrch = { return { lr = lr, c = c, h = math::wrap_deg(h) }; };
+
+fun[exp] lin_rgb_to_oklab(lin: Rgb): Oklab = {
+    var l: flt = math::cbrt_signed((0.4122214708 * lin.r) + (0.5363325363 * lin.g) + (0.0514459929 * lin.b));
+    var m: flt = math::cbrt_signed((0.2119034982 * lin.r) + (0.6806995451 * lin.g) + (0.1073969566 * lin.b));
+    var s: flt = math::cbrt_signed((0.0883024619 * lin.r) + (0.2817188376 * lin.g) + (0.6299787005 * lin.b));
+    return {
+        l = (0.2104542553 * l) + (0.7936177850 * m) - (0.0040720468 * s),
+        a = (1.9779984951 * l) - (2.4285922050 * m) + (0.4505937099 * s),
+        b = (0.0259040371 * l) + (0.7827717662 * m) - (0.8086757660 * s),
+    };
+};
+
+fun[exp] oklab_to_lin_rgb(c: Oklab): Rgb = {
+    var v: math::Vec3 = space::oklab_to_lin_srgb_vec(c.l, c.a, c.b);
+    return { r = v.x, g = v.y, b = v.z };
+};
+
+fun[exp] rgb_to_oklab(c: Rgb): Oklab = {
+    return lin_rgb_to_oklab(rgb_to_linear(c));
+};
+
+fun[exp] oklab_to_rgb(c: Oklab): Rgb = {
+    return rgb_from_linear(oklab_to_lin_rgb(c));
+};
+
+fun[exp] oklab_to_rgb_gamut(c: Oklab): Rgb = {
+    var v: math::Vec3 = space::gamut_map_oklab_to_srgb(c.l, c.a, c.b);
+    return { r = v.x, g = v.y, b = v.z };
+};
+
+fun[exp] xyz_to_oklab(c: Xyz): Oklab = {
+    var srgb_sp: space::RgbSpace = space::space_linear_srgb();
+    var lin: math::Vec3 = math::mat3_mul_vec([bor]srgb_sp.from_xyz, math::vec3(c.x, c.y, c.z));
+    return lin_rgb_to_oklab({ r = lin.x, g = lin.y, b = lin.z });
+};
+
+fun[exp] oklab_to_xyz(c: Oklab): Xyz = {
+    var lin: Rgb = oklab_to_lin_rgb(c);
+    var srgb_sp: space::RgbSpace = space::space_linear_srgb();
+    var v: math::Vec3 = math::mat3_mul_vec([bor]srgb_sp.to_xyz, math::vec3(lin.r, lin.g, lin.b));
+    return { x = v.x, y = v.y, z = v.z };
+};
+
+fun[exp] oklab_to_oklch(c: Oklab): Oklch = {
+    var ch: flt = math::hypot2(c.a, c.b);
+    var[mut] h: flt = 0.0;
+    if (ch > 0.0000001) {
+        h = math::wrap_deg(math::rad_to_deg(.atan2(c.b, c.a)));
+    };
+    return { l = c.l, c = ch, h = h };
+};
+
+fun[exp] oklch_to_oklab(c: Oklch): Oklab = {
+    var hr: flt = math::deg_to_rad(c.h);
+    return { l = c.l, a = c.c * .cos(hr), b = c.c * .sin(hr) };
+};
+
+fun[exp] rgb_to_oklch(c: Rgb): Oklch = {
+    return oklab_to_oklch(rgb_to_oklab(c));
+};
+
+fun[exp] oklch_to_rgb(c: Oklch): Rgb = {
+    return oklab_to_rgb(oklch_to_oklab(c));
+};
+
+fun[exp] oklch_to_rgb_gamut(c: Oklch): Rgb = {
+    var srgb_sp: space::RgbSpace = space::space_srgb();
+    var v: math::Vec3 = space::gamut_map_oklch(c.l, c.c, c.h, [bor]srgb_sp);
+    return { r = v.x, g = v.y, b = v.z };
+};
+
+fun[exp] oklab_to_oklrab(c: Oklab): Oklrab = {
+    return { lr = math::tone_toe(c.l), a = c.a, b = c.b };
+};
+
+fun[exp] oklrab_to_oklab(c: Oklrab): Oklab = {
+    return { l = math::tone_toe_inv(c.lr), a = c.a, b = c.b };
+};
+
+fun[exp] oklrab_to_oklrch(c: Oklrab): Oklrch = {
+    var ch: flt = math::hypot2(c.a, c.b);
+    var[mut] h: flt = 0.0;
+    if (ch > 0.0000001) {
+        h = math::wrap_deg(math::rad_to_deg(.atan2(c.b, c.a)));
+    };
+    return { lr = c.lr, c = ch, h = h };
+};
+
+fun[exp] oklrch_to_oklrab(c: Oklrch): Oklrab = {
+    var hr: flt = math::deg_to_rad(c.h);
+    return { lr = c.lr, a = c.c * .cos(hr), b = c.c * .sin(hr) };
+};
+
+fun[exp] rgb_to_oklrab(c: Rgb): Oklrab = {
+    return oklab_to_oklrab(rgb_to_oklab(c));
+};
+
+fun[exp] oklrab_to_rgb(c: Oklrab): Rgb = {
+    return oklab_to_rgb(oklrab_to_oklab(c));
+};
+
+fun[exp] rgb_to_oklrch(c: Rgb): Oklrch = {
+    return oklrab_to_oklrch(oklab_to_oklrab(rgb_to_oklab(c)));
+};
+
+fun[exp] oklrch_to_rgb(c: Oklrch): Rgb = {
+    return oklab_to_rgb(oklrab_to_oklab(oklrch_to_oklrab(c)));
+};
+
+fun[exp] oklrch_to_rgb_gamut(c: Oklrch): Rgb = {
+    return oklch_to_rgb_gamut({ l = math::tone_toe_inv(c.lr), c = c.c, h = c.h });
+};
+
+fun[exp] (Oklab)to_srgb_vec(): math::Vec3 = { return oklab_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Oklab)in_gamut(): bol = { return space::oklab_in_srgb(self.l, self.a, self.b); };
+fun[exp] (Oklch)to_srgb_vec(): math::Vec3 = { return oklch_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Oklch)in_gamut(): bol = { return self.c >= 0.0 and oklch_to_oklab(self).in_gamut(); };
+fun[exp] (Oklrab)to_srgb_vec(): math::Vec3 = { return oklrab_to_oklab(self).to_srgb_vec(); };
+fun[exp] (Oklrab)in_gamut(): bol = { return self.lr >= 0.0 and self.lr <= 1.0 and oklrab_to_oklab(self).in_gamut(); };
+fun[exp] (Oklrch)to_srgb_vec(): math::Vec3 = { return oklrch_to_oklrab(self).to_srgb_vec(); };
+fun[exp] (Oklrch)in_gamut(): bol = { return self.lr >= 0.0 and self.lr <= 1.0 and self.c >= 0.0 and oklrch_to_oklrab(self).in_gamut(); };

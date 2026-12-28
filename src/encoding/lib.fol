@@ -1,0 +1,199 @@
+// OETF/EOTF transfer functions and tagged encoded RGB values.
+
+use math: loc = {"../math"};
+
+typ[exp] TransferKind: ent = {
+    con Linear;
+    con Srgb;
+    con Gamma: flt;
+    con Rec709;
+    con Rec2020;
+    con AdobeRgb;
+    con ProPhotoRgb;
+    con Bt2100Pq;
+    con Bt2100Hlg;
+    con Log;
+};
+
+typ[exp] EncodedRgb: rec = {
+    r: flt,
+    g: flt,
+    b: flt,
+    enc: TransferKind,
+};
+
+// IEC 61966-2-1 sRGB EOTF (encoded -> linear).
+fun[exp] srgb_to_linear(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - srgb_to_linear(0.0 - c); };
+    if (c <= 0.04045) { return c / 12.92; };
+    return math::pow_pos((c + 0.055) / 1.055, 2.4);
+};
+
+// IEC 61966-2-1 sRGB OETF (linear -> encoded).
+fun[exp] linear_to_srgb(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - linear_to_srgb(0.0 - c); };
+    if (c <= 0.0031308) { return 12.92 * c; };
+    return (1.055 * math::pow_pos(c, 1.0 / 2.4)) - 0.055;
+};
+
+fun[exp] rec709_encode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - rec709_encode(0.0 - c); };
+    if (c < 0.018) { return 4.5 * c; };
+    return (1.099 * math::pow_pos(c, 0.45)) - 0.099;
+};
+
+fun[exp] rec709_decode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - rec709_decode(0.0 - c); };
+    if (c < 0.081) { return c / 4.5; };
+    return math::pow_pos((c + 0.099) / 1.099, 1.0 / 0.45);
+};
+
+fun[exp] rec2020_encode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - rec2020_encode(0.0 - c); };
+    var alpha: flt = 1.09929682680944;
+    var beta: flt = 0.018053968510807;
+    if (c < beta) { return 4.5 * c; };
+    return (alpha * math::pow_pos(c, 0.45)) - (alpha - 1.0);
+};
+
+fun[exp] rec2020_decode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - rec2020_decode(0.0 - c); };
+    var alpha: flt = 1.09929682680944;
+    var beta: flt = 0.018053968510807;
+    if (c < 4.5 * beta) { return c / 4.5; };
+    return math::pow_pos((c + (alpha - 1.0)) / alpha, 1.0 / 0.45);
+};
+
+fun[exp] adobe_encode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - adobe_encode(0.0 - c); };
+    return math::pow_pos(c, 256.0 / 563.0);
+};
+
+fun[exp] adobe_decode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - adobe_decode(0.0 - c); };
+    return math::pow_pos(c, 563.0 / 256.0);
+};
+
+fun[exp] prophoto_encode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - prophoto_encode(0.0 - c); };
+    var et: flt = 1.0 / 512.0;
+    if (c < et) { return 16.0 * c; };
+    return math::pow_pos(c, 1.0 / 1.8);
+};
+
+fun[exp] prophoto_decode(c: flt): flt = {
+    if (c < 0.0) { return 0.0 - prophoto_decode(0.0 - c); };
+    var et: flt = 16.0 / 512.0;
+    if (c < et) { return c / 16.0; };
+    return math::pow_pos(c, 1.8);
+};
+
+// SMPTE ST 2084 PQ OETF/EOTF (normalized 0..1 where 1.0 = 10,000 nits).
+fun[exp] pq_encode(c: flt): flt = {
+    var v: flt = math::clamp01(c);
+    var m1: flt = 2610.0 / 16384.0;
+    var m2: flt = (2523.0 / 4096.0) * 128.0;
+    var c1: flt = 3424.0 / 4096.0;
+    var c2: flt = (2413.0 / 4096.0) * 32.0;
+    var c3: flt = (2392.0 / 4096.0) * 32.0;
+    var ym: flt = math::pow_pos(v, m1);
+    return math::pow_pos((c1 + (c2 * ym)) / (1.0 + (c3 * ym)), m2);
+};
+
+fun[exp] pq_decode(c: flt): flt = {
+    var v: flt = math::clamp01(c);
+    var m1: flt = 2610.0 / 16384.0;
+    var m2: flt = (2523.0 / 4096.0) * 128.0;
+    var c1: flt = 3424.0 / 4096.0;
+    var c2: flt = (2413.0 / 4096.0) * 32.0;
+    var c3: flt = (2392.0 / 4096.0) * 32.0;
+    var em: flt = math::pow_pos(v, 1.0 / m2);
+    var num: flt = math::max_flt(em - c1, 0.0);
+    var den: flt = c2 - (c3 * em);
+    if (den <= 0.0) { return 1.0; };
+    return math::pow_pos(num / den, 1.0 / m1);
+};
+
+// ARIB STD-B67 HLG OETF/inverse-OETF (scene-referred 0..1).
+fun[exp] hlg_encode(c: flt): flt = {
+    var v: flt = math::clamp01(c);
+    var a: flt = 0.17883277;
+    var b: flt = 0.28466892;
+    var cc: flt = 0.55991073;
+    if (v <= 1.0 / 12.0) { return .sqrt(3.0 * v); };
+    return (a * .ln((12.0 * v) - b)) + cc;
+};
+
+fun[exp] hlg_decode(c: flt): flt = {
+    var v: flt = math::clamp01(c);
+    var a: flt = 0.17883277;
+    var b: flt = 0.28466892;
+    var cc: flt = 0.55991073;
+    if (v <= 0.5) { return (v * v) / 3.0; };
+    return (.exp((v - cc) / a) + b) / 12.0;
+};
+
+fun[exp] log_encode(c: flt): flt = {
+    var v: flt = math::max_flt(c, 0.0);
+    return .ln(1.0 + (v * 9.0)) / .ln(10.0);
+};
+
+fun[exp] log_decode(c: flt): flt = {
+    var v: flt = math::max_flt(c, 0.0);
+    return (math::pow_pos(10.0, v) - 1.0) / 9.0;
+};
+
+fun[exp] encode_channel(c: flt, kind[bor]: TransferKind): flt = {
+    when(kind) {
+        is(TransferKind::Linear) { return c; }
+        is(TransferKind::Srgb) { return linear_to_srgb(c); }
+        is(TransferKind::Gamma(g)) {
+            if (g != g or (g - g) != 0.0 or g <= 0.0) { return c; };
+            var inv_g: flt = 1.0 / g;
+            if (inv_g != inv_g or (inv_g - inv_g) != 0.0) { return c; };
+            return math::pow_flt(c, inv_g);
+        }
+        is(TransferKind::Rec709) { return rec709_encode(c); }
+        is(TransferKind::Rec2020) { return rec2020_encode(c); }
+        is(TransferKind::AdobeRgb) { return adobe_encode(c); }
+        is(TransferKind::ProPhotoRgb) { return prophoto_encode(c); }
+        is(TransferKind::Bt2100Pq) { return pq_encode(c); }
+        is(TransferKind::Bt2100Hlg) { return hlg_encode(c); }
+        is(TransferKind::Log) { return log_encode(c); }
+    };
+};
+
+fun[exp] decode_channel(c: flt, kind[bor]: TransferKind): flt = {
+    when(kind) {
+        is(TransferKind::Linear) { return c; }
+        is(TransferKind::Srgb) { return srgb_to_linear(c); }
+        is(TransferKind::Gamma(g)) {
+            if (g != g or (g - g) != 0.0 or g <= 0.0) { return c; };
+            return math::pow_flt(c, g);
+        }
+        is(TransferKind::Rec709) { return rec709_decode(c); }
+        is(TransferKind::Rec2020) { return rec2020_decode(c); }
+        is(TransferKind::AdobeRgb) { return adobe_decode(c); }
+        is(TransferKind::ProPhotoRgb) { return prophoto_decode(c); }
+        is(TransferKind::Bt2100Pq) { return pq_decode(c); }
+        is(TransferKind::Bt2100Hlg) { return hlg_decode(c); }
+        is(TransferKind::Log) { return log_decode(c); }
+    };
+};
+
+fun[exp] encode_rgb(r: flt, g: flt, b: flt, enc: TransferKind): EncodedRgb = {
+    return {
+        r = encode_channel(r, [bor]enc),
+        g = encode_channel(g, [bor]enc),
+        b = encode_channel(b, [bor]enc),
+        enc = enc,
+    };
+};
+
+fun[exp] decode_rgb_vec(rgb[bor]: EncodedRgb): math::Vec3 = {
+    return {
+        x = decode_channel(rgb.r, [bor]rgb.enc),
+        y = decode_channel(rgb.g, [bor]rgb.enc),
+        z = decode_channel(rgb.b, [bor]rgb.enc),
+    };
+};

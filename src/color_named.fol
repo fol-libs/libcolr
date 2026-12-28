@@ -1,0 +1,346 @@
+// All 148 CSS Color 4 / X11 named colors and nearest-name perceptual lookup.
+
+typ[exp] NamedColor: rec = {
+    name: str,
+    rgb: int,
+};
+
+typ[exp] NamedMatch: rec = {
+    name: str,
+    color: Color,
+    delta_e: flt,
+};
+
+fun[exp] named_u24(low: str): int = {
+    if (low == "aliceblue") { return 0xf0f8ff; };
+    if (low == "antiquewhite") { return 0xfaebd7; };
+    if (low == "aqua") { return 0x00ffff; };
+    if (low == "aquamarine") { return 0x7fffd4; };
+    if (low == "azure") { return 0xf0ffff; };
+    if (low == "beige") { return 0xf5f5dc; };
+    if (low == "bisque") { return 0xffe4c4; };
+    if (low == "black") { return 0x000000; };
+    if (low == "blanchedalmond") { return 0xffebcd; };
+    if (low == "blue") { return 0x0000ff; };
+    if (low == "blueviolet") { return 0x8a2be2; };
+    if (low == "brown") { return 0xa52a2a; };
+    if (low == "burlywood") { return 0xdeb887; };
+    if (low == "cadetblue") { return 0x5f9ea0; };
+    if (low == "chartreuse") { return 0x7fff00; };
+    if (low == "chocolate") { return 0xd2691e; };
+    if (low == "coral") { return 0xff7f50; };
+    if (low == "cornflowerblue") { return 0x6495ed; };
+    if (low == "cornsilk") { return 0xfff8dc; };
+    if (low == "crimson") { return 0xdc143c; };
+    if (low == "cyan") { return 0x00ffff; };
+    if (low == "darkblue") { return 0x00008b; };
+    if (low == "darkcyan") { return 0x008b8b; };
+    if (low == "darkgoldenrod") { return 0xb8860b; };
+    if (low == "darkgray" or low == "darkgrey") { return 0xa9a9a9; };
+    if (low == "darkgreen") { return 0x006400; };
+    if (low == "darkkhaki") { return 0xbdb76b; };
+    if (low == "darkmagenta") { return 0x8b008b; };
+    if (low == "darkolivegreen") { return 0x556b2f; };
+    if (low == "darkorange") { return 0xff8c00; };
+    if (low == "darkorchid") { return 0x9932cc; };
+    if (low == "darkred") { return 0x8b0000; };
+    if (low == "darksalmon") { return 0xe9967a; };
+    if (low == "darkseagreen") { return 0x8fbc8f; };
+    if (low == "darkslateblue") { return 0x483d8b; };
+    if (low == "darkslategray" or low == "darkslategrey") { return 0x2f4f4f; };
+    if (low == "darkturquoise") { return 0x00ced1; };
+    if (low == "darkviolet") { return 0x9400d3; };
+    if (low == "deeppink") { return 0xff1493; };
+    if (low == "deepskyblue") { return 0x00bfff; };
+    if (low == "dimgray" or low == "dimgrey") { return 0x696969; };
+    if (low == "dodgerblue") { return 0x1e90ff; };
+    if (low == "firebrick") { return 0xb22222; };
+    if (low == "floralwhite") { return 0xfffaf0; };
+    if (low == "forestgreen") { return 0x228b22; };
+    if (low == "fuchsia") { return 0xff00ff; };
+    if (low == "gainsboro") { return 0xdcdcdc; };
+    if (low == "ghostwhite") { return 0xf8f8ff; };
+    if (low == "gold") { return 0xffd700; };
+    if (low == "goldenrod") { return 0xdaa520; };
+    if (low == "gray" or low == "grey") { return 0x808080; };
+    if (low == "green") { return 0x008000; };
+    if (low == "greenyellow") { return 0xadff2f; };
+    if (low == "honeydew") { return 0xf0fff0; };
+    if (low == "hotpink") { return 0xff69b4; };
+    if (low == "indianred") { return 0xcd5c5c; };
+    if (low == "indigo") { return 0x4b0082; };
+    if (low == "ivory") { return 0xfffff0; };
+    if (low == "khaki") { return 0xf0e68c; };
+    if (low == "lavender") { return 0xe6e6fa; };
+    if (low == "lavenderblush") { return 0xfff0f5; };
+    if (low == "lawngreen") { return 0x7cfc00; };
+    if (low == "lemonchiffon") { return 0xfffacd; };
+    if (low == "lightblue") { return 0xadd8e6; };
+    if (low == "lightcoral") { return 0xf08080; };
+    if (low == "lightcyan") { return 0xe0ffff; };
+    if (low == "lightgoldenrodyellow") { return 0xfafad2; };
+    if (low == "lightgray" or low == "lightgrey") { return 0xd3d3d3; };
+    if (low == "lightgreen") { return 0x90ee90; };
+    if (low == "lightpink") { return 0xffb6c1; };
+    if (low == "lightsalmon") { return 0xffa07a; };
+    if (low == "lightseagreen") { return 0x20b2aa; };
+    if (low == "lightskyblue") { return 0x87cefa; };
+    if (low == "lightslategray" or low == "lightslategrey") { return 0x778899; };
+    if (low == "lightsteelblue") { return 0xb0c4de; };
+    if (low == "lightyellow") { return 0xffffe0; };
+    if (low == "lime") { return 0x00ff00; };
+    if (low == "limegreen") { return 0x32cd32; };
+    if (low == "linen") { return 0xfaf0e6; };
+    if (low == "magenta") { return 0xff00ff; };
+    if (low == "maroon") { return 0x800000; };
+    if (low == "mediumaquamarine") { return 0x66cdaa; };
+    if (low == "mediumblue") { return 0x0000cd; };
+    if (low == "mediumorchid") { return 0xba55d3; };
+    if (low == "mediumpurple") { return 0x9370db; };
+    if (low == "mediumseagreen") { return 0x3cb371; };
+    if (low == "mediumslateblue") { return 0x7b68ee; };
+    if (low == "mediumspringgreen") { return 0x00fa9a; };
+    if (low == "mediumturquoise") { return 0x48d1cc; };
+    if (low == "mediumvioletred") { return 0xc71585; };
+    if (low == "midnightblue") { return 0x191970; };
+    if (low == "mintcream") { return 0xf5fffa; };
+    if (low == "mistyrose") { return 0xffe4e1; };
+    if (low == "moccasin") { return 0xffe4b5; };
+    if (low == "navajowhite") { return 0xffdead; };
+    if (low == "navy") { return 0x000080; };
+    if (low == "oldlace") { return 0xfdf5e6; };
+    if (low == "olive") { return 0x808000; };
+    if (low == "olivedrab") { return 0x6b8e23; };
+    if (low == "orange") { return 0xffa500; };
+    if (low == "orangered") { return 0xff4500; };
+    if (low == "orchid") { return 0xda70d6; };
+    if (low == "palegoldenrod") { return 0xeee8aa; };
+    if (low == "palegreen") { return 0x98fb98; };
+    if (low == "paleturquoise") { return 0xafeeee; };
+    if (low == "palevioletred") { return 0xdb7093; };
+    if (low == "papayawhip") { return 0xffefd5; };
+    if (low == "peachpuff") { return 0xffdab9; };
+    if (low == "peru") { return 0xcd853f; };
+    if (low == "pink") { return 0xffc0cb; };
+    if (low == "plum") { return 0xdda0dd; };
+    if (low == "powderblue") { return 0xb0e0e6; };
+    if (low == "purple") { return 0x800080; };
+    if (low == "rebeccapurple") { return 0x663399; };
+    if (low == "red") { return 0xff0000; };
+    if (low == "rosybrown") { return 0xbc8f8f; };
+    if (low == "royalblue") { return 0x4169e1; };
+    if (low == "saddlebrown") { return 0x8b4513; };
+    if (low == "salmon") { return 0xfa8072; };
+    if (low == "sandybrown") { return 0xf4a460; };
+    if (low == "seagreen") { return 0x2e8b57; };
+    if (low == "seashell") { return 0xfff5ee; };
+    if (low == "sienna") { return 0xa0522d; };
+    if (low == "silver") { return 0xc0c0c0; };
+    if (low == "skyblue") { return 0x87ceeb; };
+    if (low == "slateblue") { return 0x6a5acd; };
+    if (low == "slategray" or low == "slategrey") { return 0x708090; };
+    if (low == "snow") { return 0xfffafa; };
+    if (low == "springgreen") { return 0x00ff7f; };
+    if (low == "steelblue") { return 0x4682b4; };
+    if (low == "tan") { return 0xd2b48c; };
+    if (low == "teal") { return 0x008080; };
+    if (low == "thistle") { return 0xd8bfd8; };
+    if (low == "tomato") { return 0xff6347; };
+    if (low == "turquoise") { return 0x40e0d0; };
+    if (low == "violet") { return 0xee82ee; };
+    if (low == "wheat") { return 0xf5deb3; };
+    if (low == "white") { return 0xffffff; };
+    if (low == "whitesmoke") { return 0xf5f5f5; };
+    if (low == "yellow") { return 0xffff00; };
+    if (low == "yellowgreen") { return 0x9acd32; };
+    return 0 - 1;
+};
+
+fun[exp] named_lookup(name: str): opt[Color] = {
+    var low: str = std::strn::to_lower(std::strn::trim(name));
+    var rgb: int = named_u24(low);
+    if (rgb < 0) { return nil; };
+    return color_from_u24(rgb);
+};
+
+fun[exp] all_named_colors(): vec[NamedColor] = {
+    return {
+        { name = "aliceblue", rgb = 0xf0f8ff },
+        { name = "antiquewhite", rgb = 0xfaebd7 },
+        { name = "aqua", rgb = 0x00ffff },
+        { name = "aquamarine", rgb = 0x7fffd4 },
+        { name = "azure", rgb = 0xf0ffff },
+        { name = "beige", rgb = 0xf5f5dc },
+        { name = "bisque", rgb = 0xffe4c4 },
+        { name = "black", rgb = 0x000000 },
+        { name = "blanchedalmond", rgb = 0xffebcd },
+        { name = "blue", rgb = 0x0000ff },
+        { name = "blueviolet", rgb = 0x8a2be2 },
+        { name = "brown", rgb = 0xa52a2a },
+        { name = "burlywood", rgb = 0xdeb887 },
+        { name = "cadetblue", rgb = 0x5f9ea0 },
+        { name = "chartreuse", rgb = 0x7fff00 },
+        { name = "chocolate", rgb = 0xd2691e },
+        { name = "coral", rgb = 0xff7f50 },
+        { name = "cornflowerblue", rgb = 0x6495ed },
+        { name = "cornsilk", rgb = 0xfff8dc },
+        { name = "crimson", rgb = 0xdc143c },
+        { name = "cyan", rgb = 0x00ffff },
+        { name = "darkblue", rgb = 0x00008b },
+        { name = "darkcyan", rgb = 0x008b8b },
+        { name = "darkgoldenrod", rgb = 0xb8860b },
+        { name = "darkgray", rgb = 0xa9a9a9 },
+        { name = "darkgreen", rgb = 0x006400 },
+        { name = "darkkhaki", rgb = 0xbdb76b },
+        { name = "darkmagenta", rgb = 0x8b008b },
+        { name = "darkolivegreen", rgb = 0x556b2f },
+        { name = "darkorange", rgb = 0xff8c00 },
+        { name = "darkorchid", rgb = 0x9932cc },
+        { name = "darkred", rgb = 0x8b0000 },
+        { name = "darksalmon", rgb = 0xe9967a },
+        { name = "darkseagreen", rgb = 0x8fbc8f },
+        { name = "darkslateblue", rgb = 0x483d8b },
+        { name = "darkslategray", rgb = 0x2f4f4f },
+        { name = "darkturquoise", rgb = 0x00ced1 },
+        { name = "darkviolet", rgb = 0x9400d3 },
+        { name = "deeppink", rgb = 0xff1493 },
+        { name = "deepskyblue", rgb = 0x00bfff },
+        { name = "dimgray", rgb = 0x696969 },
+        { name = "dodgerblue", rgb = 0x1e90ff },
+        { name = "firebrick", rgb = 0xb22222 },
+        { name = "floralwhite", rgb = 0xfffaf0 },
+        { name = "forestgreen", rgb = 0x228b22 },
+        { name = "fuchsia", rgb = 0xff00ff },
+        { name = "gainsboro", rgb = 0xdcdcdc },
+        { name = "ghostwhite", rgb = 0xf8f8ff },
+        { name = "gold", rgb = 0xffd700 },
+        { name = "goldenrod", rgb = 0xdaa520 },
+        { name = "gray", rgb = 0x808080 },
+        { name = "green", rgb = 0x008000 },
+        { name = "greenyellow", rgb = 0xadff2f },
+        { name = "honeydew", rgb = 0xf0fff0 },
+        { name = "hotpink", rgb = 0xff69b4 },
+        { name = "indianred", rgb = 0xcd5c5c },
+        { name = "indigo", rgb = 0x4b0082 },
+        { name = "ivory", rgb = 0xfffff0 },
+        { name = "khaki", rgb = 0xf0e68c },
+        { name = "lavender", rgb = 0xe6e6fa },
+        { name = "lavenderblush", rgb = 0xfff0f5 },
+        { name = "lawngreen", rgb = 0x7cfc00 },
+        { name = "lemonchiffon", rgb = 0xfffacd },
+        { name = "lightblue", rgb = 0xadd8e6 },
+        { name = "lightcoral", rgb = 0xf08080 },
+        { name = "lightcyan", rgb = 0xe0ffff },
+        { name = "lightgoldenrodyellow", rgb = 0xfafad2 },
+        { name = "lightgray", rgb = 0xd3d3d3 },
+        { name = "lightgreen", rgb = 0x90ee90 },
+        { name = "lightpink", rgb = 0xffb6c1 },
+        { name = "lightsalmon", rgb = 0xffa07a },
+        { name = "lightseagreen", rgb = 0x20b2aa },
+        { name = "lightskyblue", rgb = 0x87cefa },
+        { name = "lightslategray", rgb = 0x778899 },
+        { name = "lightsteelblue", rgb = 0xb0c4de },
+        { name = "lightyellow", rgb = 0xffffe0 },
+        { name = "lime", rgb = 0x00ff00 },
+        { name = "limegreen", rgb = 0x32cd32 },
+        { name = "linen", rgb = 0xfaf0e6 },
+        { name = "magenta", rgb = 0xff00ff },
+        { name = "maroon", rgb = 0x800000 },
+        { name = "mediumaquamarine", rgb = 0x66cdaa },
+        { name = "mediumblue", rgb = 0x0000cd },
+        { name = "mediumorchid", rgb = 0xba55d3 },
+        { name = "mediumpurple", rgb = 0x9370db },
+        { name = "mediumseagreen", rgb = 0x3cb371 },
+        { name = "mediumslateblue", rgb = 0x7b68ee },
+        { name = "mediumspringgreen", rgb = 0x00fa9a },
+        { name = "mediumturquoise", rgb = 0x48d1cc },
+        { name = "mediumvioletred", rgb = 0xc71585 },
+        { name = "midnightblue", rgb = 0x191970 },
+        { name = "mintcream", rgb = 0xf5fffa },
+        { name = "mistyrose", rgb = 0xffe4e1 },
+        { name = "moccasin", rgb = 0xffe4b5 },
+        { name = "navajowhite", rgb = 0xffdead },
+        { name = "navy", rgb = 0x000080 },
+        { name = "oldlace", rgb = 0xfdf5e6 },
+        { name = "olive", rgb = 0x808000 },
+        { name = "olivedrab", rgb = 0x6b8e23 },
+        { name = "orange", rgb = 0xffa500 },
+        { name = "orangered", rgb = 0xff4500 },
+        { name = "orchid", rgb = 0xda70d6 },
+        { name = "palegoldenrod", rgb = 0xeee8aa },
+        { name = "palegreen", rgb = 0x98fb98 },
+        { name = "paleturquoise", rgb = 0xafeeee },
+        { name = "palevioletred", rgb = 0xdb7093 },
+        { name = "papayawhip", rgb = 0xffefd5 },
+        { name = "peachpuff", rgb = 0xffdab9 },
+        { name = "peru", rgb = 0xcd853f },
+        { name = "pink", rgb = 0xffc0cb },
+        { name = "plum", rgb = 0xdda0dd },
+        { name = "powderblue", rgb = 0xb0e0e6 },
+        { name = "purple", rgb = 0x800080 },
+        { name = "rebeccapurple", rgb = 0x663399 },
+        { name = "red", rgb = 0xff0000 },
+        { name = "rosybrown", rgb = 0xbc8f8f },
+        { name = "royalblue", rgb = 0x4169e1 },
+        { name = "saddlebrown", rgb = 0x8b4513 },
+        { name = "salmon", rgb = 0xfa8072 },
+        { name = "sandybrown", rgb = 0xf4a460 },
+        { name = "seagreen", rgb = 0x2e8b57 },
+        { name = "seashell", rgb = 0xfff5ee },
+        { name = "sienna", rgb = 0xa0522d },
+        { name = "silver", rgb = 0xc0c0c0 },
+        { name = "skyblue", rgb = 0x87ceeb },
+        { name = "slateblue", rgb = 0x6a5acd },
+        { name = "slategray", rgb = 0x708090 },
+        { name = "snow", rgb = 0xfffafa },
+        { name = "springgreen", rgb = 0x00ff7f },
+        { name = "steelblue", rgb = 0x4682b4 },
+        { name = "tan", rgb = 0xd2b48c },
+        { name = "teal", rgb = 0x008080 },
+        { name = "thistle", rgb = 0xd8bfd8 },
+        { name = "tomato", rgb = 0xff6347 },
+        { name = "turquoise", rgb = 0x40e0d0 },
+        { name = "violet", rgb = 0xee82ee },
+        { name = "wheat", rgb = 0xf5deb3 },
+        { name = "white", rgb = 0xffffff },
+        { name = "whitesmoke", rgb = 0xf5f5f5 },
+        { name = "yellow", rgb = 0xffff00 },
+        { name = "yellowgreen", rgb = 0x9acd32 },
+        { name = "darkgrey", rgb = 0xa9a9a9 },
+        { name = "darkslategrey", rgb = 0x2f4f4f },
+        { name = "dimgrey", rgb = 0x696969 },
+        { name = "grey", rgb = 0x808080 },
+        { name = "lightgrey", rgb = 0xd3d3d3 },
+        { name = "lightslategrey", rgb = 0x778899 },
+        { name = "slategrey", rgb = 0x708090 },
+    };
+};
+
+fun[exp] nearest_named_color(c: Color): NamedMatch = {
+    var list: vec[NamedColor] = all_named_colors();
+    var target_u24: int = color_to_u24(c);
+    var n: int = .len(list);
+    var[mut] ei: int = 0;
+    while (ei < n) {
+        if (list[ei].rgb == target_u24) {
+            return { name = list[ei].name, color = color_from_u24(target_u24), delta_e = 0.0 };
+        };
+        ei = ei + 1;
+    };
+    var target_lab: model::Lab = c.to_lab();
+    var[mut] best_name: str = "black";
+    var[mut] best_col: Color = color_rgb(0, 0, 0);
+    var[mut] best_de: flt = 1000000.0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var nc: Color = color_from_u24(list[i].rgb);
+        var de: flt = lab_delta_e_ciede2000(target_lab, nc.to_lab());
+        if (de < best_de) {
+            best_de = de;
+            best_name = list[i].name;
+            best_col = nc;
+        };
+        i = i + 1;
+    };
+    return { name = best_name, color = best_col, delta_e = best_de };
+};

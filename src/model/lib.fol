@@ -1,0 +1,17 @@
+// Color model module imports and shared protocol standards.
+
+use math: loc = {"../math"};
+use channel: loc = {"../channel"};
+use encoding: loc = {"../encoding"};
+use white_point: loc = {"../white_point"};
+use adapt: loc = {"../adapt"};
+use space: loc = {"../space"};
+
+std[exp] GamutCheck: pro = {
+    fun in_gamut(): bol;
+};
+
+std[exp] ColorModel: pro = {
+    fun to_srgb_vec(): math::Vec3;
+    fun in_gamut(): bol;
+};

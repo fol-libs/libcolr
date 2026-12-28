@@ -1,0 +1,211 @@
+// Perceptually distinct N-color palette generation via simulated annealing.
+
+con[exp] METRIC_CIEDE2000: u8 = 0;
+con[exp] METRIC_CIE76: u8 = 1;
+con[exp] METRIC_OKLAB: u8 = 2;
+
+typ[exp] DistinctOpts: rec = {
+    metric: u8,
+    seed: int,
+    iterations: int,
+    min_lightness: flt,
+    max_lightness: flt,
+    min_chroma: flt,
+    fixed: vec[Color],
+};
+
+fun[exp] distinct_opts_default(): DistinctOpts = {
+    return {
+        metric = METRIC_CIEDE2000,
+        seed = 42,
+        iterations = 4000,
+        min_lightness = 0.15,
+        max_lightness = 0.90,
+        min_chroma = 0.04,
+        fixed = {},
+    };
+};
+
+fun distinct_pair_dist_raw(a: model::Lab, b: model::Lab, oa: model::Oklab, ob: model::Oklab, metric: u8): flt = {
+    if (metric == METRIC_OKLAB) {
+        var dl: flt = oa.l - ob.l;
+        var da: flt = oa.a - ob.a;
+        var db: flt = oa.b - ob.b;
+        return .sqrt((dl * dl) + (da * da) + (db * db));
+    };
+    if (metric == METRIC_CIE76) {
+        return lab_delta_e_cie76(a, b);
+    };
+    return lab_delta_e_ciede2000(a, b);
+};
+
+fun distinct_pair_dist_scaled(a: model::Lab, b: model::Lab, oa: model::Oklab, ob: model::Oklab, metric: u8): flt = {
+    var d: flt = distinct_pair_dist_raw(a, b, oa, ob, metric);
+    if (metric == METRIC_OKLAB) { return d * 100.0; };
+    return d;
+};
+
+fun distinct_min_dist_at(
+    idx: int,
+    cand_lab: model::Lab,
+    cand_ok: model::Oklab,
+    labs[bor]: vec[model::Lab],
+    oks[bor]: vec[model::Oklab],
+    metric: u8,
+): flt = {
+    var n: int = .len(labs);
+    var[mut] best: flt = 1000000.0;
+    var[mut] j: int = 0;
+    while (j < n) {
+        if (j != idx) {
+            var d: flt = distinct_pair_dist_scaled(cand_lab, labs[j], cand_ok, oks[j], metric);
+            if (d < best) { best = d; };
+        };
+        j = j + 1;
+    };
+    return best;
+};
+
+fun distinct_movable_min(labs[bor]: vec[model::Lab], oks[bor]: vec[model::Oklab], fixed_n: int, metric: u8): flt = {
+    var n: int = .len(labs);
+    if (n < 2) { return 0.0; };
+    var[mut] best: flt = 1000000.0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var la: model::Lab = labs[i];
+        var oa: model::Oklab = oks[i];
+        var[mut] j: int = i + 1;
+        if (j < fixed_n) { j = fixed_n; };
+        while (j < n) {
+            var d: flt = distinct_pair_dist_scaled(la, labs[j], oa, oks[j], metric);
+            if (d < best) { best = d; };
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    return best;
+};
+
+fun distinct_colors_with_rng(count: int, opts[bor]: DistinctOpts, rng_in: std::rand::Rng): vec[Color] = {
+    var[mut] colors: vec[Color] = {};
+    if (count <= 0) { return colors; };
+    var[mut] labs: vec[model::Lab] = {};
+    var[mut] oks: vec[model::Oklab] = {};
+    var fixed_n: int = .len(opts.fixed);
+    var[mut] i: int = 0;
+    while (i < fixed_n and i < count) {
+        var fc: Color = opts.fixed[i];
+        colors.push(fc);
+        labs.push(fc.to_lab());
+        oks.push(fc.to_oklab());
+        i = i + 1;
+    };
+    var[mut] a_l: flt = 0.15;
+    if (opts.min_lightness == opts.min_lightness) { a_l = math::clamp01(opts.min_lightness); };
+    var[mut] b_l: flt = 0.90;
+    if (opts.max_lightness == opts.max_lightness) { b_l = math::clamp01(opts.max_lightness); };
+    var lo_l: flt = math::min_flt(a_l, b_l);
+    var hi_l: flt = math::max_flt(a_l, b_l);
+    var lo_c: flt = math::clamp_flt(opts.min_chroma, 0.0, 0.30);
+    var hi_c: flt = 0.32;
+    var span_l: flt = math::max_flt(0.01, hi_l - lo_l);
+    var[mut] rng: std::rand::Rng = rng_in;
+    while (i < count) {
+        var dh: DrawFlt = rng_unit_flt(rng);
+        var dl: DrawFlt = rng_unit_flt(dh.rng);
+        var dc: DrawFlt = rng_unit_flt(dl.rng);
+        rng = dc.rng;
+        var l: flt = math::clamp_flt(lo_l + (dl.value * span_l), lo_l, hi_l);
+        var ch: flt = math::clamp_flt(lo_c + (dc.value * (hi_c - lo_c)), lo_c, hi_c);
+        var c: Color = color_from_oklch({ l = l, c = ch, h = dh.value * 360.0 });
+        colors.push(c);
+        labs.push(c.to_lab());
+        oks.push(c.to_oklab());
+        i = i + 1;
+    };
+    if (count <= 1 or fixed_n >= count or opts.iterations <= 0) { return colors; };
+
+    var[mut] best_colors: vec[Color] = {};
+    var[mut] bi: int = 0;
+    while (bi < count) {
+        best_colors.push(colors[bi]);
+        bi = bi + 1;
+    };
+    var[mut] best_global: flt = distinct_movable_min([bor]labs, [bor]oks, fixed_n, opts.metric);
+
+    var total_iter: int = opts.iterations;
+    var[mut] step: int = 0;
+    var movable: int = count - fixed_n;
+    while (step < total_iter) {
+        var temp: flt = 1.0 - (.int_to_flt(step) / .int_to_flt(total_iter));
+        var pick: std::rand::Draw = std::rand::next_range(rng, 0, movable);
+        var idx: int = fixed_n + pick.value;
+        var d1: DrawFlt = rng_unit_flt(pick.rng);
+        var d2: DrawFlt = rng_unit_flt(d1.rng);
+        var d3: DrawFlt = rng_unit_flt(d2.rng);
+        var d_acc: DrawFlt = rng_unit_flt(d3.rng);
+        rng = d_acc.rng;
+
+        var cur_ok: model::Oklch = colors[idx].to_oklch();
+        var radius: flt = 0.05 + (0.45 * temp);
+        var nl: flt = math::clamp_flt(cur_ok.l + (((d1.value * 2.0) - 1.0) * radius * 0.5), lo_l, hi_l);
+        var nc: flt = math::clamp_flt(cur_ok.c + (((d2.value * 2.0) - 1.0) * radius * 0.25), lo_c, hi_c);
+        var nh: flt = math::wrap_deg(cur_ok.h + (((d3.value * 2.0) - 1.0) * radius * 180.0));
+        var cand: Color = color_from_oklch({ l = nl, c = nc, h = nh });
+        var cand_lab: model::Lab = cand.to_lab();
+        var cand_ok: model::Oklab = cand.to_oklab();
+
+        var old_lab: model::Lab = labs[idx];
+        var old_ok: model::Oklab = oks[idx];
+        var old_score: flt = distinct_min_dist_at(idx, old_lab, old_ok, [bor]labs, [bor]oks, opts.metric);
+        var new_score: flt = distinct_min_dist_at(idx, cand_lab, cand_ok, [bor]labs, [bor]oks, opts.metric);
+        var accept: bol = new_score >= old_score
+        or (temp > 0.001 and d_acc.value < .exp((new_score - old_score) / (temp * 12.0)));
+        if (accept) {
+            colors[idx] = cand;
+            labs[idx] = cand_lab;
+            oks[idx] = cand_ok;
+            if (new_score > old_score) {
+                var g_score: flt = distinct_movable_min([bor]labs, [bor]oks, fixed_n, opts.metric);
+                if (g_score > best_global) {
+                    best_global = g_score;
+                    var[mut] ci: int = 0;
+                    while (ci < count) {
+                        best_colors[ci] = colors[ci];
+                        ci = ci + 1;
+                    };
+                };
+            };
+        };
+        step = step + 1;
+    };
+    return best_colors;
+};
+
+// Generate `count` visually distinct colors maximizing minimum pairwise perceptual distance.
+fun[exp] distinct_colors(count: int, opts[bor]: DistinctOpts): vec[Color] = {
+    return distinct_colors_with_rng(count, opts, std::rand::seeded(opts.seed));
+};
+
+pro[exp] distinct_colors_os(count: int, opts[bor]: DistinctOpts): vec[Color] = {
+    return distinct_colors_with_rng(count, opts, std::rand::from_os());
+};
+
+fun[exp] distinct_min_distance(colors[bor]: vec[Color], metric: u8): flt = {
+    var n: int = .len(colors);
+    if (n < 2) { return 0.0; };
+    var[mut] best: flt = 1000000.0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var la: model::Lab = colors[i].to_lab();
+        var oa: model::Oklab = colors[i].to_oklab();
+        var[mut] j: int = i + 1;
+        while (j < n) {
+            var d: flt = distinct_pair_dist_raw(la, colors[j].to_lab(), oa, colors[j].to_oklab(), metric);
+            if (d < best) { best = d; };
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    return best;
+};

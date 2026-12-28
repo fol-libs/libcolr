@@ -1,0 +1,155 @@
+// Bidirectional OSC 44101 Per-Cell Opacity v2 (fg/bg 0..100): client emitters and term server parser.
+
+con[exp] OP_CMD_NONE: int = 0;
+con[exp] OP_CMD_ASK: int = 1;
+con[exp] OP_CMD_USE: int = 2;
+con[exp] OP_CMD_END: int = 3;
+con[exp] OP_CMD_RESET: int = 4;
+con[exp] OP_CMD_REFRESH: int = 5;
+con[exp] OP_CMD_SELECT: int = 6;
+
+typ[exp] Osc44101Cmd: rec = {
+    kind: int,
+    has_fg: bol,
+    fg_pct: int,
+    has_bg: bol,
+    bg_pct: int,
+};
+
+fun empty_osc44101(): Osc44101Cmd = {
+    return { kind = OP_CMD_NONE, has_fg = false, fg_pct = 100, has_bg = false, bg_pct = 100 };
+};
+
+// Server-side OSC 44101 parser.
+fun[exp] parse_osc44101(body: str): Osc44101Cmd = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    var n: int = .len(parts);
+    if (n == 0) { return empty_osc44101(); };
+    var verb: str = std::strn::to_lower(std::strn::trim(parts[0]));
+    if (verb == "ask") {
+        return { kind = OP_CMD_ASK, has_fg = false, fg_pct = 100, has_bg = false, bg_pct = 100 };
+    };
+    if (verb == "end") {
+        return { kind = OP_CMD_END, has_fg = false, fg_pct = 100, has_bg = false, bg_pct = 100 };
+    };
+    if (verb == "reset") {
+        return { kind = OP_CMD_RESET, has_fg = false, fg_pct = 100, has_bg = false, bg_pct = 100 };
+    };
+    if (verb == "refresh") {
+        return { kind = OP_CMD_REFRESH, has_fg = false, fg_pct = 100, has_bg = false, bg_pct = 100 };
+    };
+    if (verb == "use" or verb == "set" or verb == "select") {
+        var[mut] has_fg: bol = false;
+        var[mut] fg_pct: int = 100;
+        var[mut] has_bg: bol = false;
+        var[mut] bg_pct: int = 100;
+        var[mut] i: int = 1;
+        while (i < n) {
+            var tok: str = std::strn::trim(parts[i]);
+            var eq: int = std::strn::find(tok, "=");
+            if (eq > 0) {
+                var k: str = std::strn::to_lower(std::strn::sub(tok, 0, eq));
+                var v: str = std::strn::sub(tok, eq + 1, .len(tok) - eq - 1);
+                if (k == "fg") {
+                    var p: int = parse_uint_strict(v);
+                    if (p < 0 or p > 100) { return empty_osc44101(); };
+                    has_fg = true;
+                    fg_pct = p;
+                } else if (k == "bg") {
+                    var p: int = parse_uint_strict(v);
+                    if (p < 0 or p > 100) { return empty_osc44101(); };
+                    has_bg = true;
+                    bg_pct = p;
+                };
+            } else {
+                var p_pos: int = parse_uint_strict(tok);
+                if (p_pos >= 0 and p_pos <= 100) {
+                    has_bg = true;
+                    bg_pct = p_pos;
+                } else {
+                    return empty_osc44101();
+                };
+            };
+            i = i + 1;
+        };
+        if (not has_fg and not has_bg) { return empty_osc44101(); };
+        var[mut] kind: int = OP_CMD_USE;
+        if (verb == "select") { kind = OP_CMD_SELECT; };
+        return { kind = kind, has_fg = has_fg, fg_pct = fg_pct, has_bg = has_bg, bg_pct = bg_pct };
+    };
+    var bare_bg: int = parse_uint_strict(verb);
+    if (n == 1 and bare_bg >= 0 and bare_bg <= 100) {
+        return { kind = OP_CMD_USE, has_fg = false, fg_pct = 100, has_bg = true, bg_pct = bare_bg };
+    };
+    return empty_osc44101();
+};
+
+fun[exp] format_osc44101_have(use_bel: bol): str = {
+    return osc_emit_term(OSC_CODE_OPACITY, "have;1;fg,bg", use_bel);
+};
+
+// --- Client emitters (str + zero-alloc vec[u8]) ---
+
+fun[exp] opacity_ask(): str = { return osc_emit(OSC_CODE_OPACITY, "ask"); };
+fun[exp] opacity_end(): str = { return osc_emit(OSC_CODE_OPACITY, "end"); };
+fun[exp] opacity_reset(): str = { return osc_emit(OSC_CODE_OPACITY, "reset"); };
+fun[exp] opacity_refresh(): str = { return osc_emit(OSC_CODE_OPACITY, "refresh"); };
+
+pro[exp] write_opacity_use(w[mut, bor]: vec[u8], fg_pct: int, bg_pct: int): non = {
+    if (fg_pct < 0 and bg_pct < 0) { return; };
+    write_osc_head(w, OSC_CODE_OPACITY, "use");
+    if (fg_pct >= 0) { write_osc_kv_int(w, "fg", math::clamp_int(fg_pct, 0, 100)); };
+    if (bg_pct >= 0) { write_osc_kv_int(w, "bg", math::clamp_int(bg_pct, 0, 100)); };
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_opacity_select(w[mut, bor]: vec[u8], fg_pct: int, bg_pct: int): non = {
+    if (fg_pct < 0 and bg_pct < 0) { return; };
+    write_osc_head(w, OSC_CODE_OPACITY, "select");
+    if (fg_pct >= 0) { write_osc_kv_int(w, "fg", math::clamp_int(fg_pct, 0, 100)); };
+    if (bg_pct >= 0) { write_osc_kv_int(w, "bg", math::clamp_int(bg_pct, 0, 100)); };
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_opacity_end(w[mut, bor]: vec[u8]): non = {
+    write_osc_head(w, OSC_CODE_OPACITY, "end");
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_opacity_reset(w[mut, bor]: vec[u8]): non = {
+    write_osc_head(w, OSC_CODE_OPACITY, "reset");
+    write_osc_end(w);
+    return;
+};
+
+fun opacity_build_body(verb: str, fg_pct: int, bg_pct: int): str = {
+    if (fg_pct < 0 and bg_pct < 0) { return ""; };
+    var[mut] body: str = verb;
+    if (fg_pct >= 0) {
+        body = body + ";fg=" + std::fmt::int_to_str(math::clamp_int(fg_pct, 0, 100));
+    };
+    if (bg_pct >= 0) {
+        body = body + ";bg=" + std::fmt::int_to_str(math::clamp_int(bg_pct, 0, 100));
+    };
+    return osc_emit(OSC_CODE_OPACITY, body);
+};
+
+fun[exp] opacity_use(fg_pct: int, bg_pct: int): str = {
+    return opacity_build_body("use", fg_pct, bg_pct);
+};
+
+fun[exp] opacity_select(fg_pct: int, bg_pct: int): str = {
+    return opacity_build_body("select", fg_pct, bg_pct);
+};
+
+fun[exp] opacity_fg(pct: int): str = { return opacity_use(pct, 0 - 1); };
+fun[exp] opacity_bg(pct: int): str = { return opacity_use(0 - 1, pct); };
+
+fun[exp] opacity_scoped(fg_pct: int, bg_pct: int, content: str): str = {
+    var open: str = opacity_use(fg_pct, bg_pct);
+    if (.len(open) == 0) { return content; };
+    return open + content + opacity_end();
+};

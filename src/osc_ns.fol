@@ -1,0 +1,414 @@
+// Bidirectional OSC 44100 Palette Namespaces (0..31): client emitters, NamespacePalette builder, and server parser.
+
+con[exp] NS_MAX_SLOTS: int = 32;
+con[exp] NS_STACK_MAX: int = 16;
+
+con[exp] NS_CMD_NONE: int = 0;
+con[exp] NS_CMD_ASK: int = 1;
+con[exp] NS_CMD_SET: int = 2;
+con[exp] NS_CMD_USE: int = 3;
+con[exp] NS_CMD_END: int = 4;
+con[exp] NS_CMD_RESET: int = 5;
+con[exp] NS_CMD_SELECT: int = 6;
+
+con[exp] NS_KEY_FG: int = 256;
+con[exp] NS_KEY_BG: int = 257;
+con[exp] NS_KEY_CURSOR: int = 258;
+
+typ[exp] Osc44100Cmd: rec = {
+    kind: int,
+    slot: int,
+    all_slots: bol,
+    keys: vec[int],
+    rgbs: vec[int],
+};
+
+typ[exp] NsColorEntry: rec = {
+    key: int,
+    rgb: int,
+};
+
+typ[exp] NamespacePalette: rec = {
+    slot: int,
+    entries: vec[NsColorEntry],
+};
+
+typ[exp] ThemeRegistry: rec = {
+    palettes: vec[NamespacePalette],
+};
+
+fun[exp] theme_registry_new(): ThemeRegistry = {
+    return { palettes = {} };
+};
+
+pro[exp] theme_registry_register(reg[mut, bor]: ThemeRegistry, pal: NamespacePalette): non = {
+    var n: int = .len(reg.palettes);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (reg.palettes[i].slot == pal.slot) {
+            reg.palettes[i] = [mov]pal;
+            return;
+        };
+        i = i + 1;
+    };
+    reg.palettes.push([mov]pal);
+    return;
+};
+
+pro[exp] theme_registry_remove(reg[mut, bor]: ThemeRegistry, slot: int): non = {
+    var n: int = .len(reg.palettes);
+    var[mut] kept: vec[NamespacePalette] = {};
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (reg.palettes[i].slot != slot) {
+            kept.push(reg.palettes[i]);
+        };
+        i = i + 1;
+    };
+    reg.palettes = [mov]kept;
+    return;
+};
+
+fun[exp] theme_registry_resolve_style(reg[bor]: ThemeRegistry, st[bor]: Style): Style = {
+    if (st.ns_slot == NS_NONE) { return st; };
+    var slot: int = math::from_u8(st.ns_slot);
+    var n: int = .len(reg.palettes);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (reg.palettes[i].slot == slot) {
+            return style_resolve_ns(st, [bor]reg.palettes[i]);
+        };
+        i = i + 1;
+    };
+    return st;
+};
+
+fun empty_osc44100(): Osc44100Cmd = {
+    return { kind = NS_CMD_NONE, slot = 0 - 1, all_slots = false, keys = {}, rgbs = {} };
+};
+
+fun ns_parse_key_id(kstr: str): int = {
+    var low: str = std::strn::to_lower(std::strn::trim(kstr));
+    if (low == "fg") { return NS_KEY_FG; };
+    if (low == "bg") { return NS_KEY_BG; };
+    if (low == "cursor") { return NS_KEY_CURSOR; };
+    var[mut] num_s: str = low;
+    if (std::strn::starts_with(num_s, "color")) {
+        num_s = std::strn::sub(num_s, 5, .len(num_s) - 5);
+    } else if (std::strn::starts_with(num_s, "c")) {
+        num_s = std::strn::sub(num_s, 1, .len(num_s) - 1);
+    };
+    var idx: int = parse_uint_strict(num_s);
+    if (idx >= 0 and idx <= 255) { return idx; };
+    return 0 - 1;
+};
+
+// Server-side OSC 44100 command parser and reply formatter.
+fun[exp] parse_osc44100(body: str): Osc44100Cmd = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    var n: int = .len(parts);
+    if (n == 0) { return empty_osc44100(); };
+    var verb: str = std::strn::to_lower(std::strn::trim(parts[0]));
+    if (verb == "ask") {
+        return { kind = NS_CMD_ASK, slot = 0 - 1, all_slots = false, keys = {}, rgbs = {} };
+    };
+    if (verb == "end") {
+        return { kind = NS_CMD_END, slot = 0 - 1, all_slots = false, keys = {}, rgbs = {} };
+    };
+    if (verb == "use" or verb == "select") {
+        if (n < 2) { return empty_osc44100(); };
+        var slot: int = parse_uint_strict(std::strn::trim(parts[1]));
+        if (not ns_slot_valid(slot)) { return empty_osc44100(); };
+        var[mut] kind: int = NS_CMD_USE;
+        if (verb == "select") { kind = NS_CMD_SELECT; };
+        return { kind = kind, slot = slot, all_slots = false, keys = {}, rgbs = {} };
+    };
+    if (verb == "reset") {
+        if (n < 2 or std::strn::trim(parts[1]) == "*") {
+            return { kind = NS_CMD_RESET, slot = 0 - 1, all_slots = true, keys = {}, rgbs = {} };
+        };
+        var slot: int = parse_uint_strict(std::strn::trim(parts[1]));
+        if (not ns_slot_valid(slot)) { return empty_osc44100(); };
+        return { kind = NS_CMD_RESET, slot = slot, all_slots = false, keys = {}, rgbs = {} };
+    };
+    if (verb == "set") {
+        if (n < 3) { return empty_osc44100(); };
+        var[mut] all_s: bol = false;
+        var[mut] slot: int = 0 - 1;
+        var target_s: str = std::strn::trim(parts[1]);
+        if (target_s == "*") {
+            all_s = true;
+        } else {
+            slot = parse_uint_strict(target_s);
+            if (not ns_slot_valid(slot)) { return empty_osc44100(); };
+        };
+        var[mut] keys: vec[int] = {};
+        var[mut] rgbs: vec[int] = {};
+        var[mut] i: int = 2;
+        while (i < n) {
+            var kv: str = std::strn::trim(parts[i]);
+            var eq: int = std::strn::find(kv, "=");
+            if (eq > 0) {
+                var kstr: str = std::strn::sub(kv, 0, eq);
+                var vstr: str = std::strn::trim(std::strn::sub(kv, eq + 1, .len(kv) - eq - 1));
+                var kid: int = ns_parse_key_id(kstr);
+                var rgb: int = parse_u24(vstr);
+                if (kid >= 0 and rgb >= 0) {
+                    keys.push(kid);
+                    rgbs.push(rgb);
+                };
+            };
+            i = i + 1;
+        };
+        if (.len(keys) == 0) { return empty_osc44100(); };
+        return { kind = NS_CMD_SET, slot = slot, all_slots = all_s, keys = keys, rgbs = rgbs };
+    };
+    return empty_osc44100();
+};
+
+fun[exp] format_osc44100_have(use_bel: bol): str = {
+    return osc_emit_term(OSC_CODE_PALETTE_NS, "have;44100;31", use_bel);
+};
+
+// NamespacePalette builder, lookup, and OKLCH accent theme derivation.
+fun[exp] ns_palette_new(slot: int): NamespacePalette / str = {
+    if (not ns_slot_valid(slot)) {
+        report "namespace slot must be 0 or 2..31 (slot 1 is reserved)";
+    };
+    return { slot = slot, entries = {} };
+};
+
+fun ns_palette_upsert(p: NamespacePalette, key: int, rgb: int): NamespacePalette = {
+    var[mut] out: NamespacePalette = [mov]p;
+    var n: int = .len(out.entries);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (out.entries[i].key == key) {
+            out.entries[i] = { key = key, rgb = rgb };
+            return out;
+        };
+        i = i + 1;
+    };
+    out.entries.push({ key = key, rgb = rgb });
+    return out;
+};
+
+fun[exp] ns_palette_fg(p: NamespacePalette, c: Color): NamespacePalette = {
+    return ns_palette_upsert([mov]p, NS_KEY_FG, color_to_u24(c));
+};
+
+fun[exp] ns_palette_bg(p: NamespacePalette, c: Color): NamespacePalette = {
+    return ns_palette_upsert([mov]p, NS_KEY_BG, color_to_u24(c));
+};
+
+fun[exp] ns_palette_cursor(p: NamespacePalette, c: Color): NamespacePalette = {
+    return ns_palette_upsert([mov]p, NS_KEY_CURSOR, color_to_u24(c));
+};
+
+fun[exp] ns_palette_color(p: NamespacePalette, idx: int, c: Color): NamespacePalette = {
+    if (idx < 0 or idx > 255) { return p; };
+    return ns_palette_upsert([mov]p, idx, color_to_u24(c));
+};
+
+// Resolve a Color against a local NamespacePalette (fallback when terminal lacks OSC 44100).
+fun[exp] ns_palette_lookup_u24(p[bor]: NamespacePalette, key: int): int = {
+    var n: int = .len(p.entries);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (p.entries[i].key == key) { return p.entries[i].rgb; };
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+fun[exp] ns_palette_resolve_color(p[bor]: NamespacePalette, c: Color, is_bg: bol): Color = {
+    var[mut] key: int = 0 - 1;
+    if (c.kind == KIND_INDEX) {
+        key = math::from_u8(c.r);
+    } else if (c.kind == KIND_DEFAULT) {
+        if (is_bg) { key = NS_KEY_BG; } else { key = NS_KEY_FG; };
+    };
+    if (key < 0) { return c; };
+    var rgb: int = ns_palette_lookup_u24(p, key);
+    if (rgb < 0) { return c; };
+    var[mut] out: Color = color_from_u24(rgb);
+    out.a = c.a;
+    out.tone = c.tone;
+    out.tone_mode = c.tone_mode;
+    return out;
+};
+
+// Derive a dark or light 19-entry namespace palette from a single OKLCH accent color.
+fun[exp] ns_palette_from_accent(slot: int, accent: Color, is_dark: bol): NamespacePalette / str = {
+    var[mut] p: NamespacePalette = ns_palette_new(slot) || report;
+    var ok: model::Oklch = accent.to_oklch();
+    var h: flt = ok.h;
+    var[mut] bg_l: flt = 0.20;
+    var[mut] fg_l: flt = 0.90;
+    var[mut] ansi_l: flt = 0.72;
+    var[mut] bright_l: flt = 0.82;
+    var[mut] bright_white_l: flt = 0.96;
+    if (not is_dark) {
+        bg_l = 0.96;
+        fg_l = 0.22;
+        ansi_l = 0.50;
+        bright_l = 0.42;
+        bright_white_l = 0.16;
+    };
+    p = ns_palette_bg([mov]p, color_from_oklch({ l = bg_l, c = 0.02, h = h }));
+    p = ns_palette_fg([mov]p, color_from_oklch({ l = fg_l, c = 0.015, h = h }));
+    p = ns_palette_cursor([mov]p, accent);
+    p = ns_palette_color([mov]p, 0, color_from_oklch({ l = bg_l, c = 0.02, h = h }));
+    p = ns_palette_color([mov]p, 1, color_from_oklch({ l = ansi_l, c = 0.14, h = 22.0 }));
+    p = ns_palette_color([mov]p, 2, color_from_oklch({ l = ansi_l, c = 0.13, h = 145.0 }));
+    p = ns_palette_color([mov]p, 3, color_from_oklch({ l = ansi_l, c = 0.13, h = 85.0 }));
+    p = ns_palette_color([mov]p, 4, color_from_oklch({ l = ansi_l, c = 0.14, h = h }));
+    p = ns_palette_color([mov]p, 5, color_from_oklch({ l = ansi_l, c = 0.14, h = math::wrap_deg(h + 62.0) }));
+    p = ns_palette_color([mov]p, 6, color_from_oklch({ l = ansi_l, c = 0.12, h = 200.0 }));
+    p = ns_palette_color([mov]p, 7, color_from_oklch({ l = fg_l, c = 0.015, h = h }));
+    p = ns_palette_color([mov]p, 8, color_from_oklch({ l = 0.52, c = 0.02, h = h }));
+    p = ns_palette_color([mov]p, 9, color_from_oklch({ l = bright_l, c = 0.15, h = 22.0 }));
+    p = ns_palette_color([mov]p, 10, color_from_oklch({ l = bright_l, c = 0.14, h = 145.0 }));
+    p = ns_palette_color([mov]p, 11, color_from_oklch({ l = bright_l, c = 0.14, h = 85.0 }));
+    p = ns_palette_color([mov]p, 12, color_from_oklch({ l = bright_l, c = 0.15, h = h }));
+    p = ns_palette_color([mov]p, 13, color_from_oklch({ l = bright_l, c = 0.15, h = math::wrap_deg(h + 62.0) }));
+    p = ns_palette_color([mov]p, 14, color_from_oklch({ l = bright_l, c = 0.13, h = 200.0 }));
+    p = ns_palette_color([mov]p, 15, color_from_oklch({ l = bright_white_l, c = 0.01, h = h }));
+    return p;
+};
+
+fun ns_key_name(key: int): str = {
+    if (key == NS_KEY_FG) { return "fg"; };
+    if (key == NS_KEY_BG) { return "bg"; };
+    if (key == NS_KEY_CURSOR) { return "cursor"; };
+    return "c" + std::fmt::int_to_str(key);
+};
+
+// Client emitters (string and vec[u8]).
+fun[exp] ns_ask(): str = {
+    return osc_emit(OSC_CODE_PALETTE_NS, "ask");
+};
+
+fun[exp] ns_set_one(slot: int, key: str, c: Color): str / str = {
+    if (not ns_slot_valid(slot)) {
+        report "namespace slot must be 0 or 2..31 (slot 1 is reserved)";
+    };
+    var kid: int = ns_parse_key_id(key);
+    if (kid < 0) {
+        report "invalid namespace color key";
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, "set;" + std::fmt::int_to_str(slot) + ";" + ns_key_name(kid) + "=" + format_hex(c));
+};
+
+fun[exp] ns_set_wildcard(key: str, c: Color): str / str = {
+    var kid: int = ns_parse_key_id(key);
+    if (kid < 0) {
+        report "invalid namespace color key";
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, "set;*;" + ns_key_name(kid) + "=" + format_hex(c));
+};
+
+fun[exp] ns_set_palette(p[bor]: NamespacePalette): str / str = {
+    if (not ns_slot_valid(p.slot)) {
+        report "namespace slot must be 0 or 2..31 (slot 1 is reserved)";
+    };
+    var n: int = .len(p.entries);
+    if (n == 0) { report "empty namespace palette"; };
+    var[mut] body: str = "set;" + std::fmt::int_to_str(p.slot);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var e: NsColorEntry = p.entries[i];
+        body = body + ";" + ns_key_name(e.key) + "=" + format_u24_hex(e.rgb);
+        i = i + 1;
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, body);
+};
+
+fun[exp] ns_set_palette_wildcard(p[bor]: NamespacePalette): str / str = {
+    var n: int = .len(p.entries);
+    if (n == 0) { report "empty namespace palette"; };
+    var[mut] body: str = "set;*";
+    var[mut] i: int = 0;
+    while (i < n) {
+        var e: NsColorEntry = p.entries[i];
+        body = body + ";" + ns_key_name(e.key) + "=" + format_u24_hex(e.rgb);
+        i = i + 1;
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, body);
+};
+
+fun[exp] ns_retheme(p[bor]: NamespacePalette): str / str = {
+    return ns_set_palette(p) || report;
+};
+
+fun[exp] ns_use(slot: int): str / str = {
+    if (not ns_slot_valid(slot)) {
+        report "namespace slot must be 0 or 2..31 (slot 1 is reserved)";
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, "use;" + std::fmt::int_to_str(slot));
+};
+
+fun[exp] ns_select(slot: int): str / str = {
+    if (not ns_slot_valid(slot)) {
+        report "namespace slot must be 0 or 2..31 (slot 1 is reserved)";
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, "select;" + std::fmt::int_to_str(slot));
+};
+
+fun[exp] ns_end(): str = {
+    return osc_emit(OSC_CODE_PALETTE_NS, "end");
+};
+
+fun[exp] ns_reset_slot(slot: int): str / str = {
+    if (not ns_slot_valid(slot)) {
+        report "namespace slot must be 0 or 2..31 (slot 1 is reserved)";
+    };
+    return osc_emit(OSC_CODE_PALETTE_NS, "reset;" + std::fmt::int_to_str(slot));
+};
+
+fun[exp] ns_reset_all(): str = {
+    return osc_emit(OSC_CODE_PALETTE_NS, "reset");
+};
+
+fun[exp] ns_scoped(slot: int, content: str): str / str = {
+    var open: str = ns_use(slot) || report;
+    return open + content + ns_end();
+};
+
+pro[exp] write_ns_use(w[mut, bor]: vec[u8], slot: int): non = {
+    if (not ns_slot_valid(slot)) { return; };
+    write_osc_head(w, OSC_CODE_PALETTE_NS, "use");
+    buf_push_byte(w, 59);
+    buf_push_uint(w, slot);
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_ns_select(w[mut, bor]: vec[u8], slot: int): non = {
+    if (not ns_slot_valid(slot)) { return; };
+    write_osc_head(w, OSC_CODE_PALETTE_NS, "select");
+    buf_push_byte(w, 59);
+    buf_push_uint(w, slot);
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_ns_end(w[mut, bor]: vec[u8]): non = {
+    write_osc_head(w, OSC_CODE_PALETTE_NS, "end");
+    write_osc_end(w);
+    return;
+};
+
+pro[exp] write_ns_reset(w[mut, bor]: vec[u8], slot: int): non = {
+    if (slot < 0) {
+        write_osc_head(w, OSC_CODE_PALETTE_NS, "reset");
+        write_osc_end(w);
+        return;
+    };
+    if (not ns_slot_valid(slot)) { return; };
+    write_osc_head(w, OSC_CODE_PALETTE_NS, "reset");
+    buf_push_byte(w, 59);
+    buf_push_uint(w, slot);
+    write_osc_end(w);
+    return;
+};

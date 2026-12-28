@@ -1,0 +1,294 @@
+// Unit tests for ColoredString, NO_COLOR/CLICOLOR policy, ANSI stripping, and zero-alloc Style diffing.
+
+pro[exp] run_colored_and_diff_tests(): int = {
+    var[mut] bad: int = 0;
+
+    var pol_full: libcolr::ColorPolicy = libcolr::policy_term_full();
+    var pol_plain: libcolr::ColorPolicy = libcolr::policy_plain();
+
+    // Fluent ColoredString API and chaining.
+    var cs: libcolr::ColoredString = libcolr::paint("hello").red().bold().on_blue();
+    var rendered: str = cs.render_with([bor]pol_full);
+    bad = bad + expect_true("red().bold().on_blue() emits SGR 1;31;44", rendered == "\e[1;31;44mhello\e[0m");
+    bad = bad + expect_true("strip_ansi restores plain text", libcolr::strip_ansi(rendered) == "hello");
+    bad = bad + expect_true("visible_len ignores ANSI codes", libcolr::visible_len(rendered) == 5);
+    bad = bad + expect_true("plain policy emits raw text", cs.render_with([bor]pol_plain) == "hello");
+
+    var cleared: libcolr::ColoredString = cs.clear();
+    bad = bad + expect_true("clear() makes ColoredString plain", cleared.is_plain() and cleared.render_with([bor]pol_full) == "hello");
+
+    // Nested inner reset escaping, non-CSI ESC safety, and compound reset preservation.
+    var inner: str = libcolr::paint("world").green().render_with([bor]pol_full);
+    var outer: str = libcolr::paint("hello " + inner + "!").red().bold().render_with([bor]pol_full);
+    bad = bad + expect_true("nested reset re-applies outer SGR", std::strn::contains(outer, "\e[0m\e[1;31m!"));
+
+    var inner_link: str = libcolr::paint("click").blue().link("https://example.com").render_with([bor]pol_full);
+    var outer_link: str = libcolr::paint("before " + inner_link + " after\e").red().bold().render_with([bor]pol_full);
+    bad = bad + expect_true("nested OSC link and trailing ESC never hang escape_inner_reset_sequences",
+        std::strn::contains(outer_link, "https://example.com") and std::strn::contains(outer_link, " after"));
+
+    var compound: str = libcolr::escape_inner_reset_sequences("a\e[0;32mb", "\e[1;31m");
+    var leg_rgb: str = libcolr::escape_inner_reset_sequences("\e[38;2;255;0;128mpink\e[0m", "\e[1m");
+    var leg_idx0: str = libcolr::escape_inner_reset_sequences("\e[38;5;0mblack", "\e[31m");
+    var priv_csi: str = libcolr::escape_inner_reset_sequences("\e[>4;0mtext", "\e[31m");
+    bad = bad + expect_true("compound SGR reset preserves trailing param and skips 38;2;.../38;5;0/private CSI",
+        compound == "a\e[0m\e[1;31m\e[32mb"
+        and leg_rgb == "\e[38;2;255;0;128mpink\e[0m"
+        and leg_idx0 == "\e[38;5;0mblack"
+        and priv_csi == "\e[>4;0mtext");
+
+    // 3. NO_COLOR / CLICOLOR / CLICOLOR_FORCE / isatty / override matrix.
+    var p_tty: libcolr::ColorPolicy = libcolr::detect_policy_from_env("", "", "", "", "xterm-256color", "truecolor", "", "", true, libcolr::OVERRIDE_AUTO);
+    var p_pipe: libcolr::ColorPolicy = libcolr::detect_policy_from_env("", "", "", "", "xterm-256color", "truecolor", "", "", false, libcolr::OVERRIDE_AUTO);
+    var p_nocol: libcolr::ColorPolicy = libcolr::detect_policy_from_env("1", "", "", "", "xterm-256color", "truecolor", "", "", true, libcolr::OVERRIDE_AUTO);
+    var p_force: libcolr::ColorPolicy = libcolr::detect_policy_from_env("1", "", "1", "", "xterm-256color", "truecolor", "", "", false, libcolr::OVERRIDE_AUTO);
+    var p_cli0: libcolr::ColorPolicy = libcolr::detect_policy_from_env("", "0", "", "", "xterm-256color", "truecolor", "", "", true, libcolr::OVERRIDE_AUTO);
+    var p_ov_off: libcolr::ColorPolicy = libcolr::detect_policy_from_env("", "", "1", "", "xterm-256color", "truecolor", "", "", true, libcolr::OVERRIDE_FORCE_OFF);
+
+    bad = bad + expect_true("TTY truecolor enabled", p_tty.enabled and p_tty.profile == libcolr::PROFILE_TRUECOLOR);
+    bad = bad + expect_true("non-TTY disables color by default", not p_pipe.enabled);
+    bad = bad + expect_true("NO_COLOR=1 disables color", not p_nocol.enabled);
+    bad = bad + expect_true("CLICOLOR_FORCE=1 forces color", p_force.enabled);
+    bad = bad + expect_true("CLICOLOR=0 disables color", not p_cli0.enabled);
+    bad = bad + expect_true("OVERRIDE_FORCE_OFF beats env", not p_ov_off.enabled);
+
+    // 4. Profile auto-downgrade (TrueColor -> Ansi256 -> Ansi16).
+    var tc: libcolr::ColoredString = libcolr::paint("x").truecolor(255, 0, 0);
+    var[mut] p256: libcolr::ColorPolicy = libcolr::policy_truecolor();
+    p256.profile = libcolr::PROFILE_ANSI256;
+    var[mut] p16: libcolr::ColorPolicy = libcolr::policy_truecolor();
+    p16.profile = libcolr::PROFILE_ANSI16;
+    bad = bad + expect_true("TrueColor downgrades to 38:5:N on ANSI256", std::strn::contains(tc.render_with([bor]p256), "38:5:"));
+    bad = bad + expect_true("TrueColor downgrades to 91 on ANSI16", tc.render_with([bor]p16) == "\e[91mx\e[0m");
+
+    // Zero-alloc Style, StylePatch, and write_style_delta transitions.
+    var s0: libcolr::Style = libcolr::style_default();
+    var s1: libcolr::Style = libcolr::style_new().red().bold().italic().ns(4).fg_opacity(80).tone_oklab(145);
+    var s2: libcolr::Style = s1.green().clear_bg();
+    var patch: libcolr::StylePatch = libcolr::style_diff([bor]s0, [bor]s1);
+    var applied: libcolr::Style = libcolr::style_apply_patch([bor]s0, [bor]patch);
+    bad = bad + expect_true("style_diff + style_apply_patch exact round-trip", libcolr::style_eq([bor]s1, [bor]applied));
+
+    var[mut] frame_buf: vec[u8] = {};
+    frame_buf.reserve(256);
+    libcolr::write_style_delta([mut, bor]frame_buf, [bor]s0, [bor]s1, [bor]pol_full);
+    var delta1: str = .str_from_bytes(frame_buf);
+    bad = bad + expect_true("write_style_delta emits 44100;select;4", std::strn::contains(delta1, "\e]44100;select;4\e\\"));
+    bad = bad + expect_true("write_style_delta emits 44101;select;fg=80", std::strn::contains(delta1, "\e]44101;select;fg=80\e\\"));
+    bad = bad + expect_true("write_style_delta emits toned SGR 31:145:0m", std::strn::contains(delta1, "\e[31:145:0m"));
+
+    // Transition s1 -> s2 updates fg only.
+    var[mut] frame_buf2: vec[u8] = {};
+    libcolr::write_style_delta([mut, bor]frame_buf2, [bor]s1, [bor]s2, [bor]pol_full);
+    var delta2: str = .str_from_bytes(frame_buf2);
+    bad = bad + expect_true("write_style_delta minimal diff omits unchanged ns/opacity/bold",
+        delta2 == "\e[32m");
+
+    // StylePatch merge + extended underlines/overline/purple/custom_color.
+    var p_a: libcolr::StylePatch = libcolr::style_patch_add_attr([bor]libcolr::style_patch_fg([bor]libcolr::style_patch_empty(), libcolr::color_index(5)), libcolr::ATTR_BOLD);
+    var p_b: libcolr::StylePatch = libcolr::style_patch_rem_attr([bor]libcolr::style_patch_bg([bor]libcolr::style_patch_empty(), libcolr::color_index(0)), libcolr::ATTR_BOLD);
+    var p_m: libcolr::StylePatch = libcolr::style_patch_merge([bor]p_a, [bor]p_b);
+    var sm: libcolr::Style = libcolr::style_apply_patch([bor]s0, [bor]p_m);
+    bad = bad + expect_true("style_patch_merge overrides attr add with later rem",
+        libcolr::color_eq([bor]sm.fg, [bor]libcolr::color_index(5))
+        and libcolr::color_eq([bor]sm.bg, [bor]libcolr::color_index(0))
+        and not libcolr::style_has([bor]sm, libcolr::ATTR_BOLD));
+
+    var ul_s: str = libcolr::paint("err").purple().underline_curly().underline_rgb(255, 80, 80).overline().render_with([bor]pol_full);
+    bad = bad + expect_true("extended curly underline + 58:2 ul color + overline",
+        std::strn::contains(ul_s, "4:3") and std::strn::contains(ul_s, "58:2::255:80:80") and std::strn::contains(ul_s, "53"));
+
+    var cc: libcolr::Rgb8 = { r = 10, g = 20, b = 30 };
+    var cc_s: str = libcolr::paint("cc").custom_color(cc).render_with([bor]pol_full);
+    bad = bad + expect_true("custom_color emits 24-bit RGB SGR", std::strn::contains(cc_s, "38:2::10:20:30"));
+
+    // Edge cases: normal/clear, ANSI16, rapid_blink, NO_COLOR monochrome, UTF-8 strip/width, str chaining, ShouldColorize, ThemeRegistry.
+    var norm_s: str = libcolr::paint("hi").red().bold().normal().render_with([bor]pol_full);
+    bad = bad + expect_true("normal() clears attrs while preserving fg color", norm_s == "\e[31mhi\e[0m");
+
+    var str_chain: str = "hi".red().bold().render_with([bor]pol_full);
+    bad = bad + expect_true("direct str Colorize chaining works", str_chain == "\e[1;31mhi\e[0m");
+
+    var col_idx_red: libcolr::Color = libcolr::color_index(libcolr::ANSI_RED);
+    bad = bad + expect_true("ANSI_RED passes directly to color_index", col_idx_red.kind == libcolr::KIND_INDEX and libcolr::math::from_u8(col_idx_red.r) == 1);
+
+    var col_str_s: str = libcolr::paint("hi").color_str("red").on_color_str("bright_blue").render_with([bor]pol_full);
+    bad = bad + expect_true("color_str maps ANSI & bright names to palette indices", col_str_s == "\e[31;104mhi\e[0m");
+
+    var s_rb1: libcolr::Style = libcolr::style_new().blink().rapid_blink();
+    var s_rb2: libcolr::Style = libcolr::style_new().rapid_blink();
+    var[mut] rb_buf: vec[u8] = {};
+    libcolr::write_style_delta([mut, bor]rb_buf, [bor]s_rb1, [bor]s_rb2, [bor]pol_full);
+    bad = bad + expect_true("write_style_delta pairs blink + rapid_blink under SGR 25", .str_from_bytes(rb_buf) == "\e[25m\e[6m");
+
+    var[mut] nc_buf: vec[u8] = {};
+    var s_nc: libcolr::Style = libcolr::style_new().red().bold().reversed().underline();
+    libcolr::write_style_delta([mut, bor]nc_buf, [bor]s0, [bor]s_nc, [bor]pol_plain);
+    var nc_out: str = .str_from_bytes(nc_buf);
+    bad = bad + expect_true("write_style_delta preserves monochrome attrs under NO_COLOR",
+        std::strn::contains(nc_out, "\e[1m") and std::strn::contains(nc_out, "\e[7m")
+        and std::strn::contains(nc_out, "\e[4m") and not std::strn::contains(nc_out, "31"));
+
+    var s_ul16: libcolr::Style = libcolr::style_new().red().underline_rgb(255, 0, 0);
+    var[mut] ul16_buf: vec[u8] = {};
+    libcolr::write_style_sgr([mut, bor]ul16_buf, [bor]s_ul16, [bor]p16);
+    var t16_out: str = libcolr::paint("hi").red().tone(145).render_with([bor]p16);
+    bad = bad + expect_true("ANSI16 never leaks 58:2:: underline or 38:5:<idx>:<tone>",
+        not std::strn::contains(.str_from_bytes(ul16_buf), "58:") and t16_out == "\e[31mhi\e[0m");
+
+    var s_ns0: libcolr::Style = libcolr::style_new().ns(0).fg_opacity(100);
+    var[mut] noop_buf: vec[u8] = {};
+    libcolr::write_style_delta([mut, bor]noop_buf, [bor]s0, [bor]s_ns0, [bor]pol_full);
+    bad = bad + expect_true("write_style_delta omits redundant NS_NONE<->0 and OPACITY_UNSET<->100", .len(noop_buf) == 0);
+
+    var p_noterm: libcolr::ColorPolicy = libcolr::policy_truecolor();
+    var fb_colon: str = libcolr::paint("hi").red().tone_oklab(145).render_with([bor]p_noterm);
+    var def_tone_noterm: str = libcolr::paint("hi").tone(145).render_with([bor]p_noterm);
+    var ctrl_link: str = libcolr::paint("hi").link("\e\n").render_with([bor]pol_full);
+    bad = bad + expect_true("non-term tone fallback, default+tone suppression, and control-only link suppression",
+        std::strn::contains(fb_colon, "38:5:1:145") and def_tone_noterm == "hi" and ctrl_link == "hi");
+
+    var osc_utf8_title: str = "\e]0;✓ ok\e\\hi";
+    var c1_csi_bs: vec[u8] = { 0xC2, 0x9B };
+    var c1_csi: str = .str_from_bytes(c1_csi_bs);
+    var c1_utf8_csi: str = c1_csi + "31mhi" + c1_csi + "0m";
+    var c1_osc_bs: vec[u8] = { 0xC2, 0x9D };
+    var c1_st_bs: vec[u8] = { 0xC2, 0x9C };
+    var c1_utf8_osc: str = .str_from_bytes(c1_osc_bs) + "0;✓ ok" + .str_from_bytes(c1_st_bs) + "hi";
+    bad = bad + expect_true("strip_ansi removes DCS/APC/nF/UTF-8 C1/double-ESC/aborted CSI and preserves UTF-8 0x9C inside OSC",
+        libcolr::strip_ansi("\ePq#0;2\e\\\e_Ga=T\e\\\e(Bhello\e") == "hello"
+        and libcolr::strip_ansi(osc_utf8_title) == "hi"
+        and libcolr::strip_ansi(c1_utf8_csi) == "hi"
+        and libcolr::strip_ansi(c1_utf8_osc) == "hi"
+        and libcolr::strip_ansi("\e\e[31mhi\e[0m") == "hi"
+        and libcolr::strip_ansi("\e[31\e[32mhi\e[0m") == "hi");
+    var comb_bs: vec[u8] = { 101, 0xCC, 0x81 };
+    var comb_e: str = .str_from_bytes(comb_bs);
+    bad = bad + expect_true("visible_len computes terminal display width (ASCII, accented, CJK, combining, emoji, ZWJ)",
+        libcolr::visible_len("\e[31mhéllo\e[0m") == 5
+        and libcolr::visible_len("中文") == 4
+        and .len(comb_e) == 3 and libcolr::visible_len(comb_e) == 1
+        and libcolr::visible_len("✅") == 2
+        and libcolr::visible_len("👍🏽") == 2
+        and libcolr::visible_len("👨‍👩‍👧") == 2);
+
+    var p_dumb: libcolr::ColorPolicy = libcolr::detect_policy_from_env("", "", "", "", "dumb", "truecolor", "44100:1", "", true, libcolr::OVERRIDE_AUTO);
+    var p_ws: libcolr::ColorPolicy = libcolr::detect_policy_from_env("", "", "   ", "   ", "xterm-256color", "truecolor", "", "   ", false, libcolr::OVERRIDE_AUTO);
+    bad = bad + expect_true("TERM=dumb disables color & whitespace-only env vars are falsy",
+        not p_dumb.enabled and not p_ws.enabled and not p_ws.caps.disabled_by_env);
+
+    var[mut] sc: libcolr::ShouldColorize = libcolr::should_colorize_with_policy(pol_plain);
+    sc.set_override(true);
+    var sc_on: bol = sc.should_colorize();
+    sc.unset_override();
+    bad = bad + expect_true("ShouldColorize override toggles cleanly", sc_on and not sc.should_colorize());
+
+    var empty_p: libcolr::NamespacePalette = { slot = 0, entries = {} };
+    var pal4: libcolr::NamespacePalette = libcolr::ns_palette_from_accent(4, libcolr::color_rgb(97, 175, 239), true) || empty_p;
+    var ns_fb: str = libcolr::paint("hi").ns(4).blue().render_with_ns([bor]p_noterm, [bor]pal4);
+    var[mut] reg: libcolr::ThemeRegistry = libcolr::theme_registry_new();
+    libcolr::theme_registry_register([mut, bor]reg, pal4);
+    var reg_fb: str = libcolr::paint("hi").ns(4).blue().render_with_registry([bor]p_noterm, [bor]reg);
+    bad = bad + expect_true("render_with_ns & ThemeRegistry resolve RGB fallback without leaking 58:2:: underline",
+        std::strn::contains(ns_fb, "38:2::") and not std::strn::contains(ns_fb, "44100")
+        and not std::strn::contains(ns_fb, "58:") and ns_fb == reg_fb);
+
+    var[mut] bad_ns_st: libcolr::Style = libcolr::style_default();
+    bad_ns_st.ns_slot = 1;
+    var[mut] leg_pol: libcolr::ColorPolicy = libcolr::policy_term_full();
+    leg_pol.sgr_mode = libcolr::SGR_LEGACY;
+    var leg_st: libcolr::Style = libcolr::style_new().ansi256(196).tone(145);
+    var leg_s: str = libcolr::style_to_sgr_with([bor]leg_st, [bor]leg_pol);
+    var rst_cs: libcolr::Style = libcolr::style_new().red().color_str("\e[39m");
+    var p_rst: libcolr::StylePatch = libcolr::style_patch_reset_opacity([bor]libcolr::style_patch_reset_ns([bor]libcolr::style_patch_empty()));
+    var s_un: libcolr::Style = libcolr::style_apply_patch([bor]s1, [bor]p_rst);
+    bad = bad + expect_true("invalid ns_slot no unmatched end, SGR_LEGACY forbids colon tones, color_str default, patch reset",
+        libcolr::style_paint_with([bor]bad_ns_st, "hi", [bor]pol_full) == "hi"
+        and leg_s == "\e[38;5;196m"
+        and libcolr::color_is_default([bor]rst_cs.fg)
+        and s_un.ns_slot == libcolr::NS_NONE and s_un.fg_opacity == libcolr::OPACITY_UNSET);
+
+    var[mut] tpal: libcolr::Palette = libcolr::palette_new();
+    libcolr::palette_set_fg([mut, bor]tpal, libcolr::rgb8_new(255, 255, 255));
+    libcolr::palette_set_bg([mut, bor]tpal, libcolr::rgb8_new(0, 0, 0));
+    var rev_st: libcolr::Style = libcolr::style_default().reversed();
+    var flat_rev: libcolr::ColorPair = libcolr::palette_flatten([bor]tpal, [bor]rev_st);
+    var tone_c: libcolr::Color = libcolr::color_rgb(255, 0, 0).with_tone(0);
+    var tone_res: int = libcolr::palette_resolve_u24([bor]tpal, [bor]tone_c, false);
+    bad = bad + expect_true("palette_flatten resolves before ATTR_REVERSE swap & palette_resolve applies tone",
+        libcolr::format_hex(flat_rev.fg) == "#000000" and libcolr::format_hex(flat_rev.bg) == "#ffffff"
+        and tone_res == 0xFFFFFF);
+
+    var inner_link2: str = libcolr::paint("link").red().link("https://x").render_with([bor]pol_full);
+    var nested_link_end: str = libcolr::paint("a " + inner_link2).blue().render_with([bor]pol_full);
+    var nested_link_mid: str = libcolr::paint("a " + inner_link2 + " b").blue().render_with([bor]pol_full);
+    var inner_tone: str = libcolr::paint("in").ansi256(1).tone(200).scoped_tone().render_with([bor]pol_full);
+    var nested_tone: str = libcolr::paint("a " + inner_tone + " b").ansi256(4).tone(145).scoped_tone().render_with([bor]pol_full);
+    var tone_only_nest: str = libcolr::paint("a " + libcolr::paint("b").red().render_with([bor]pol_full) + " c").scoped_tone_spec("145", "", libcolr::WIRE_TONE_OKLCH).render_with([bor]pol_full);
+    var bad_tone_spec: str = libcolr::paint("x").scoped_tone_spec("p1", "", 0 - 1).render_with([bor]pol_full);
+    var[mut] pol_bake2: libcolr::ColorPolicy = libcolr::policy_truecolor();
+    pol_bake2.tone_fallback = libcolr::TONE_FALLBACK_BAKE_RGB;
+    var scoped_fb: str = libcolr::paint("x").scoped_tone_spec("p1/145", "", libcolr::WIRE_TONE_OKLAB).render_with([bor]pol_bake2);
+    var esc_38_0: str = libcolr::escape_inner_reset_sequences("\e[38;0;32mhi", "\e[34m");
+    var[mut] no_bg_pal: libcolr::Palette = libcolr::palette_new();
+    var rev_unres: libcolr::Style = libcolr::style_new().truecolor(255, 0, 0).reversed();
+    var flat_unres: libcolr::ColorPair = libcolr::palette_flatten([bor]no_bg_pal, [bor]rev_unres);
+    var ul_unres_st: libcolr::Style = libcolr::style_new().truecolor(255, 0, 0).on_truecolor(0, 0, 0).underline_ansi256(1);
+    var fade_bg: libcolr::Color = libcolr::color_rgb(0, 0, 0);
+    var[mut] eq_st1: libcolr::Style = libcolr::style_new().ansi256(4);
+    var[mut] eq_st2: libcolr::Style = libcolr::style_new().ansi256(4);
+    eq_st2.fg.tone_mode = libcolr::TONE_MODE_OKLCH;
+    var[mut] eq_buf: vec[u8] = {};
+    libcolr::write_style_delta([mut, bor]eq_buf, [bor]eq_st1, [bor]eq_st2, [bor]pol_full);
+    var[mut] unk_attr_st: libcolr::Style = libcolr::style_default();
+    unk_attr_st.attrs = 0x8000;
+    var zwj_lead: str = .str_from_bytes({ 0xE2, 0x80, 0x8D, 97 });
+    var zwj_nl: str = .str_from_bytes({ 97, 0xE2, 0x80, 0x8D, 10, 98 });
+    var fade_ul: opt[libcolr::Style] = libcolr::palette_fade_style([bor]no_bg_pal, [bor]ul_unres_st, [bor]fade_bg, 0.5);
+    var[mut] fade_ul_nil: bol = true;
+    when(fade_ul) {
+        on(_v) { fade_ul_nil = false; }
+        * { fade_ul_nil = true; }
+    };
+    bad = bad + expect_true("nested OSC closing order, scoped tone guards/fallback, SGR 38;0, ZWJ, palette_flatten/fade, delta eq",
+        not std::strn::contains(nested_link_end, "\e[34m\e]8;;\e\\")
+        and std::strn::contains(nested_link_mid, "\e]8;;\e\\\e[34m b")
+        and std::strn::contains(nested_tone, "\e]44105;end\e\\\e]44105;select;")
+        and std::strn::contains(tone_only_nest, "\e]44105;select;fg=145;mode=oklch\e\\")
+        and not std::strn::contains(bad_tone_spec, "44105;end")
+        and std::strn::contains(scoped_fb, "38:2::")
+        and esc_38_0 == "\e[38;0;32mhi"
+        and libcolr::visible_len(zwj_lead) == 1
+        and libcolr::visible_len(zwj_nl) == 2
+        and flat_unres.fg.kind == libcolr::KIND_RGB and flat_unres.bg.kind == libcolr::KIND_DEFAULT
+        and fade_ul_nil
+        and .len(eq_buf) == 0
+        and libcolr::style_to_sgr_with([bor]unk_attr_st, [bor]pol_full) == "");
+
+    var ns_ts_cs: libcolr::ColoredString = libcolr::paint("hi").ns(4).scoped_tone_spec("p1/145", "bg/220", libcolr::WIRE_TONE_OKLAB);
+    var ns_ts_out: str = ns_ts_cs.render_with_ns([bor]pol_bake2, [bor]pal4);
+    var reg_ts_out: str = ns_ts_cs.render_with_registry([bor]pol_bake2, [bor]reg);
+    var fb_slash: str = libcolr::paint("hi").red().scoped_tone_spec("/145:oklch", "", 0 - 1).render_with([bor]p_noterm);
+    var fb_bad: str = libcolr::paint("hi").scoped_tone_spec("p1", "", 0 - 1).render_with([bor]p_noterm);
+    var fb_mode_only: str = libcolr::paint("hi").red().tone(145).scoped_tone_spec("", "", libcolr::WIRE_TONE_OKLCH).render_with([bor]p_noterm);
+    var cmp_osc: str = libcolr::escape_inner_reset_sequences("\e[0;32m\e]44105;end\e\\after", "\e]44105;select;fg=p4/145\e\\\e[1m");
+    var cmp_eof: str = libcolr::escape_inner_reset_sequences("\e[0;32m\e]8;;\e\\", "\e[34m");
+    var c1_osc_s: str = .str_from_bytes({ 0xC2, 0x9D }) + "8;;" + .str_from_bytes({ 0xC2, 0x9C });
+    var c1_esc: str = libcolr::escape_inner_reset_sequences("\e[31mhi\e[0m" + c1_osc_s + " after", "\e[34m");
+    var ul_t_st: libcolr::Style = libcolr::style_new().ns(4).underline().ul_tone(145);
+    var ul_t_res: libcolr::Style = libcolr::style_resolve_ns([bor]ul_t_st, [bor]pal4);
+    var link_reset_id: str = libcolr::paint("click").link_id("https://a.example", "link-a").link("https://b.example").render_with([bor]pol_full);
+    bad = bad + expect_true("R5 render_with_ns/registry scoped tone resolve, fallback /145:oklch & mode, compound/C1 closing OSC, ul_tone ns",
+        std::strn::contains(ns_ts_out, "38:2::") and std::strn::contains(ns_ts_out, "48:2::")
+        and ns_ts_out == reg_ts_out
+        and std::strn::contains(fb_slash, "38:5:1:145:1m")
+        and fb_bad == "hi"
+        and std::strn::contains(fb_mode_only, "38:5:1:145:1m")
+        and cmp_osc == "\e[0m\e]44105;end\e\\\e]44105;select;fg=p4/145\e\\\e[1m\e[32mafter"
+        and cmp_eof == "\e[0;32m\e]8;;\e\\"
+        and std::strn::contains(c1_esc, c1_osc_s + "\e[34m after")
+        and ul_t_res.ul.kind == libcolr::KIND_RGB and libcolr::math::from_u16(ul_t_res.ul.tone) == 146
+        and link_reset_id == "\e]8;;https://b.example\e\\click\e]8;;\e\\");
+
+    return bad;
+};

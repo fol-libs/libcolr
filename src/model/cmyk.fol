@@ -1,0 +1,46 @@
+// Subtractive CMYK color model.
+
+typ[exp] Cmyk()(ColorModel, GamutCheck): rec = {
+    c: flt,
+    m: flt,
+    y: flt,
+    k: flt,
+};
+
+fun[exp] cmyk_new(c: flt, m: flt, y: flt, k: flt): Cmyk = {
+    return { c = c, m = m, y = y, k = k };
+};
+
+fun[exp] rgb_to_cmyk(col: Rgb): Cmyk = {
+    var r: flt = math::clamp01(col.r);
+    var g: flt = math::clamp01(col.g);
+    var b: flt = math::clamp01(col.b);
+    var k: flt = 1.0 - math::max_flt(r, math::max_flt(g, b));
+    if (k >= 0.999999999) {
+        return { c = 0.0, m = 0.0, y = 0.0, k = 1.0 };
+    };
+    var inv: flt = 1.0 / (1.0 - k);
+    return {
+        c = math::clamp01((1.0 - r - k) * inv),
+        m = math::clamp01((1.0 - g - k) * inv),
+        y = math::clamp01((1.0 - b - k) * inv),
+        k = math::clamp01(k),
+    };
+};
+
+fun[exp] cmyk_to_rgb(col: Cmyk): Rgb = {
+    var k1: flt = 1.0 - math::clamp01(col.k);
+    return {
+        r = (1.0 - math::clamp01(col.c)) * k1,
+        g = (1.0 - math::clamp01(col.m)) * k1,
+        b = (1.0 - math::clamp01(col.y)) * k1,
+    };
+};
+
+fun[exp] (Cmyk)to_srgb_vec(): math::Vec3 = { return cmyk_to_rgb(self).to_srgb_vec(); };
+fun[exp] (Cmyk)in_gamut(): bol = {
+    return self.c >= 0.0 and self.c <= 1.0
+    and self.m >= 0.0 and self.m <= 1.0
+    and self.y >= 0.0 and self.y <= 1.0
+    and self.k >= 0.0 and self.k <= 1.0;
+};

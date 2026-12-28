@@ -1,0 +1,87 @@
+// Deterministic and OS-seeded random color generators.
+
+con[exp] RAND_VIVID: u8 = 0;
+con[exp] RAND_RGB: u8 = 1;
+con[exp] RAND_GRAY: u8 = 2;
+con[exp] RAND_LCH_HUE: u8 = 3;
+con[exp] RAND_OKLCH_HUE: u8 = 4;
+con[exp] RAND_PASTEL: u8 = 5;
+
+typ[exp] DrawColor: rec = {
+    rng: std::rand::Rng,
+    color: Color,
+};
+
+typ DrawFlt: rec = {
+    rng: std::rand::Rng,
+    value: flt,
+};
+
+fun rng_unit_flt(rng: std::rand::Rng): DrawFlt = {
+    var d: std::rand::Draw = std::rand::next_range(rng, 0, 1000000);
+    return { rng = d.rng, value = .int_to_flt(d.value) / 1000000.0 };
+};
+
+fun[exp] random_color(rng: std::rand::Rng, strategy: u8): DrawColor = {
+    if (strategy == RAND_RGB) {
+        var dr: std::rand::Draw = std::rand::next_range(rng, 0, 256);
+        var dg: std::rand::Draw = std::rand::next_range(dr.rng, 0, 256);
+        var db: std::rand::Draw = std::rand::next_range(dg.rng, 0, 256);
+        return { rng = db.rng, color = color_rgb(dr.value, dg.value, db.value) };
+    };
+    if (strategy == RAND_GRAY) {
+        var dg: std::rand::Draw = std::rand::next_range(rng, 0, 256);
+        return { rng = dg.rng, color = color_rgb(dg.value, dg.value, dg.value) };
+    };
+    if (strategy == RAND_LCH_HUE) {
+        var dh: DrawFlt = rng_unit_flt(rng);
+        var dl: DrawFlt = rng_unit_flt(dh.rng);
+        var dc: DrawFlt = rng_unit_flt(dl.rng);
+        var lab: model::Lab = model::lchab_to_lab({
+            l = 45.0 + (dl.value * 30.0),
+            c = 35.0 + (dc.value * 45.0),
+            h = dh.value * 360.0,
+        });
+        var xyz: model::Xyz = model::lab_to_xyz_wp(lab, white_point::d65());
+        var c: Color = color_from_oklab(model::xyz_to_oklab(xyz));
+        return { rng = dc.rng, color = c };
+    };
+    if (strategy == RAND_OKLCH_HUE) {
+        var dh: DrawFlt = rng_unit_flt(rng);
+        var dl: DrawFlt = rng_unit_flt(dh.rng);
+        var dc: DrawFlt = rng_unit_flt(dl.rng);
+        var c: Color = color_from_oklch({
+            l = 0.55 + (dl.value * 0.25),
+            c = 0.10 + (dc.value * 0.12),
+            h = dh.value * 360.0,
+        });
+        return { rng = dc.rng, color = c };
+    };
+    if (strategy == RAND_PASTEL) {
+        var dh: DrawFlt = rng_unit_flt(rng);
+        var ds: DrawFlt = rng_unit_flt(dh.rng);
+        var dl: DrawFlt = rng_unit_flt(ds.rng);
+        var c: Color = color_from_hsl({
+            h = dh.value * 360.0,
+            s = 0.45 + (ds.value * 0.30),
+            l = 0.72 + (dl.value * 0.14),
+        });
+        return { rng = dl.rng, color = c };
+    };
+    // RAND_VIVID (default): saturated HSL hues.
+    var dh: DrawFlt = rng_unit_flt(rng);
+    var ds: DrawFlt = rng_unit_flt(dh.rng);
+    var dl: DrawFlt = rng_unit_flt(ds.rng);
+    var c: Color = color_from_hsl({
+        h = dh.value * 360.0,
+        s = 0.70 + (ds.value * 0.28),
+        l = 0.45 + (dl.value * 0.20),
+    });
+    return { rng = dl.rng, color = c };
+};
+
+pro[exp] random_color_os(strategy: u8): Color = {
+    var rng: std::rand::Rng = std::rand::from_os();
+    var res: DrawColor = random_color(rng, strategy);
+    return res.color;
+};

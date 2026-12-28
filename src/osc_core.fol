@@ -1,0 +1,301 @@
+// Common OSC framing (BEL/ST/C1), zero-alloc byte writers, reply parsing, PTY query, and DECSET ?2026 sync.
+
+con[exp] OSC_CODE_CAPS: int = 44000;
+con[exp] OSC_CODE_CELL_QUERY: int = 44001;
+con[exp] OSC_CODE_PALETTE_NS: int = 44100;
+con[exp] OSC_CODE_OPACITY: int = 44101;
+con[exp] OSC_CODE_TONES: int = 44105;
+
+typ[exp] OscReply: rec = {
+    ok: bol,
+    code: int,
+    body: str,
+};
+
+fun[exp] osc_term(use_bel: bol): str = {
+    if (use_bel) { return std::strn::from_byte(7); };
+    return "\e\\";
+};
+
+fun[exp] osc_emit(code: int, body: str): str = {
+    return "\e]" + std::fmt::int_to_str(code) + ";" + body + "\e\\";
+};
+
+fun[exp] osc_emit_term(code: int, body: str, use_bel: bol): str = {
+    return "\e]" + std::fmt::int_to_str(code) + ";" + body + osc_term(use_bel);
+};
+
+pro[exp] write_osc_head(w[mut, bor]: vec[u8], code: int, subcmd: str): non = {
+    buf_push_byte(w, 27);
+    buf_push_byte(w, 93);
+    buf_push_uint(w, code);
+    buf_push_byte(w, 59);
+    buf_push_str(w, subcmd);
+    return;
+};
+
+pro[exp] write_osc_end(w[mut, bor]: vec[u8]): non = {
+    buf_push_byte(w, 27);
+    buf_push_byte(w, 92);
+    return;
+};
+
+pro[exp] write_osc_kv_str(w[mut, bor]: vec[u8], key: str, val: str): non = {
+    if (.len(val) == 0) { return; };
+    buf_push_byte(w, 59);
+    buf_push_str(w, key);
+    buf_push_byte(w, 61);
+    buf_push_str(w, val);
+    return;
+};
+
+pro[exp] write_osc_kv_int(w[mut, bor]: vec[u8], key: str, val: int): non = {
+    buf_push_byte(w, 59);
+    buf_push_str(w, key);
+    buf_push_byte(w, 61);
+    if (val < 0) {
+        buf_push_byte(w, 45);
+        buf_push_uint(w, 0 - val);
+    } else {
+        buf_push_uint(w, val);
+    };
+    return;
+};
+
+fun[exp] sync_begin(): str = { return "\e[?2026h"; };
+fun[exp] sync_end(): str = { return "\e[?2026l"; };
+fun[exp] sync_wrap(frame: str): str = { return "\e[?2026h" + frame + "\e[?2026l"; };
+
+fun is_utf8_cont_at(raw: str, pos: int, start: int): bol = {
+    if (pos - 1 >= start) {
+        var p1: int = std::strn::byte_at(raw, pos - 1);
+        if (p1 >= 0xC2 and p1 <= 0xDF) { return true; };
+    };
+    if (pos - 2 >= start) {
+        var p2: int = std::strn::byte_at(raw, pos - 2);
+        var b1: int = std::strn::byte_at(raw, pos - 1);
+        var b1_ok: bol = .bit_and(b1, 0xC0) == 0x80;
+        if (p2 == 0xE0) { b1_ok = b1 >= 0xA0 and b1 <= 0xBF; }
+        else if (p2 == 0xED) { b1_ok = b1 >= 0x80 and b1 <= 0x9F; };
+        if (p2 >= 0xE0 and p2 <= 0xEF and b1_ok) {
+            return true;
+        };
+    };
+    if (pos - 3 >= start) {
+        var p3: int = std::strn::byte_at(raw, pos - 3);
+        var b1: int = std::strn::byte_at(raw, pos - 2);
+        var b2: int = std::strn::byte_at(raw, pos - 1);
+        var b1_ok: bol = .bit_and(b1, 0xC0) == 0x80;
+        if (p3 == 0xF0) { b1_ok = b1 >= 0x90 and b1 <= 0xBF; }
+        else if (p3 == 0xF4) { b1_ok = b1 >= 0x80 and b1 <= 0x8F; };
+        if (p3 >= 0xF0 and p3 <= 0xF4 and b1_ok and .bit_and(b2, 0xC0) == 0x80) {
+            return true;
+        };
+    };
+    return false;
+};
+
+// Parse framed OSC reply ("(ESC ] | 0x9D | C2 9D) <code> ; <body> (BEL | ESC \ | 0x9C | C2 9C)").
+fun[exp] osc_parse_reply(raw: str): OscReply = {
+    var n: int = .len(raw);
+    if (n == 0) { return { ok = false, code = 0, body = "" }; };
+    var[mut] start: int = 0;
+    var[mut] end: int = n;
+    var[mut] had_intro: bol = false;
+    var[mut] had_term: bol = false;
+    if (n >= 2 and std::strn::byte_at(raw, 0) == 27 and std::strn::byte_at(raw, 1) == 93) {
+        start = 2;
+        had_intro = true;
+    } else if (n >= 2 and std::strn::byte_at(raw, 0) == 0xC2 and std::strn::byte_at(raw, 1) == 0x9D) {
+        start = 2;
+        had_intro = true;
+    } else if (std::strn::byte_at(raw, 0) == 157) {
+        start = 1;
+        had_intro = true;
+    };
+    if (end > start and std::strn::byte_at(raw, end - 1) == 7) {
+        end = end - 1;
+        had_term = true;
+    } else if (end >= start + 2 and std::strn::byte_at(raw, end - 2) == 27 and std::strn::byte_at(raw, end - 1) == 92) {
+        end = end - 2;
+        had_term = true;
+    } else if (end >= start + 2 and std::strn::byte_at(raw, end - 2) == 0xC2 and std::strn::byte_at(raw, end - 1) == 0x9C) {
+        end = end - 2;
+        had_term = true;
+    } else if (end > start and std::strn::byte_at(raw, end - 1) == 156 and not is_utf8_cont_at(raw, end - 1, start)) {
+        end = end - 1;
+        had_term = true;
+    };
+    if (had_intro and not had_term) {
+        return { ok = false, code = 0, body = "" };
+    };
+    var trimmed: str = std::strn::sub(raw, start, end - start);
+    var semi: int = std::strn::find(trimmed, ";");
+    if (semi <= 0) { return { ok = false, code = 0, body = "" }; };
+    var code: int = parse_uint_strict(std::strn::sub(trimmed, 0, semi));
+    if (code < 0) { return { ok = false, code = 0, body = "" }; };
+    var body: str = std::strn::sub(trimmed, semi + 1, .len(trimmed) - semi - 1);
+    return { ok = true, code = code, body = body };
+};
+
+fun[exp] osc_kv_get(body: str, key: str): str = {
+    var parts: vec[str] = std::strn::split(body, ";");
+    var n: int = .len(parts);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var tok: str = parts[i];
+        var eq: int = std::strn::find(tok, "=");
+        if (eq > 0) {
+            var k: str = std::strn::sub(tok, 0, eq);
+            if (k == key) {
+                return std::strn::sub(tok, eq + 1, .len(tok) - eq - 1);
+            };
+        };
+        i = i + 1;
+    };
+    return "";
+};
+
+// Read a single UTF-8-safe terminated OSC reply from stdin with a per-byte timeout in milliseconds.
+pro[exp] osc_read_reply_ms(timeout_ms: int): OscReply = {
+    var[mut] started: bol = false;
+    var[mut] prev: int = 0;
+    var[mut] utf8_rem: int = 0;
+    var[mut] u8_lo: int = 0x80;
+    var[mut] u8_hi: int = 0xBF;
+    var[mut] guard: int = 0;
+    while (not started and guard < 256) {
+        var b: int = std::io::read_key_ms(timeout_ms);
+        if (b < 0) { return { ok = false, code = 0, body = "" }; };
+        var[mut] consumed_cont: bol = false;
+        if (utf8_rem > 0) {
+            if (b >= u8_lo and b <= u8_hi) {
+                utf8_rem = utf8_rem - 1;
+                u8_lo = 0x80;
+                u8_hi = 0xBF;
+                consumed_cont = true;
+            } else {
+                utf8_rem = 0;
+                u8_lo = 0x80;
+                u8_hi = 0xBF;
+            };
+        };
+        if (not consumed_cont) {
+            if ((prev == 27 and b == 93) or (prev == 0xC2 and b == 0x9D) or (prev != 0xC2 and b == 157)) {
+                started = true;
+            } else if (b >= 0xC3 and b <= 0xDF) {
+                utf8_rem = 1;
+                u8_lo = 0x80;
+                u8_hi = 0xBF;
+            } else if (b >= 0xE0 and b <= 0xEF) {
+                utf8_rem = 2;
+                if (b == 0xE0) { u8_lo = 0xA0; u8_hi = 0xBF; }
+                else if (b == 0xED) { u8_lo = 0x80; u8_hi = 0x9F; }
+                else { u8_lo = 0x80; u8_hi = 0xBF; };
+            } else if (b >= 0xF0 and b <= 0xF4) {
+                utf8_rem = 3;
+                if (b == 0xF0) { u8_lo = 0x90; u8_hi = 0xBF; }
+                else if (b == 0xF4) { u8_lo = 0x80; u8_hi = 0x8F; }
+                else { u8_lo = 0x80; u8_hi = 0xBF; };
+            };
+        };
+        prev = b;
+        guard = guard + 1;
+    };
+    if (not started) { return { ok = false, code = 0, body = "" }; };
+    var[mut] buf: vec[u8] = {};
+    buf.push(27);
+    buf.push(93);
+    var[mut] esc: bol = false;
+    var[mut] prev_b: int = 0;
+    var[mut] body_u8: int = 0;
+    var[mut] b_lo: int = 0x80;
+    var[mut] b_hi: int = 0xBF;
+    var[mut] terminated: bol = false;
+    var[mut] count: int = 0;
+    while (count < 32768) {
+        var b: int = std::io::read_key_ms(timeout_ms);
+        if (b < 0) { break; };
+        buf.push(math::to_u8(b));
+        var[mut] consumed_cont: bol = false;
+        if (body_u8 > 0) {
+            if (b >= b_lo and b <= b_hi) {
+                body_u8 = body_u8 - 1;
+                b_lo = 0x80;
+                b_hi = 0xBF;
+                esc = false;
+                consumed_cont = true;
+            } else {
+                body_u8 = 0;
+                b_lo = 0x80;
+                b_hi = 0xBF;
+            };
+        };
+        if (not consumed_cont) {
+            if (b == 7) {
+                terminated = true;
+                break;
+            };
+            if (esc and b == 92) {
+                terminated = true;
+                break;
+            };
+            if (prev_b == 0xC2 and b == 0x9C) {
+                terminated = true;
+                break;
+            };
+            if (prev_b != 0xC2 and b == 156) {
+                terminated = true;
+                break;
+            };
+            if (b >= 0xC3 and b <= 0xDF) {
+                body_u8 = 1;
+                b_lo = 0x80;
+                b_hi = 0xBF;
+            } else if (b >= 0xE0 and b <= 0xEF) {
+                body_u8 = 2;
+                if (b == 0xE0) { b_lo = 0xA0; b_hi = 0xBF; }
+                else if (b == 0xED) { b_lo = 0x80; b_hi = 0x9F; }
+                else { b_lo = 0x80; b_hi = 0xBF; };
+            } else if (b >= 0xF0 and b <= 0xF4) {
+                body_u8 = 3;
+                if (b == 0xF0) { b_lo = 0x90; b_hi = 0xBF; }
+                else if (b == 0xF4) { b_lo = 0x80; b_hi = 0x8F; }
+                else { b_lo = 0x80; b_hi = 0xBF; };
+            };
+            esc = (b == 27);
+        };
+        prev_b = b;
+        count = count + 1;
+    };
+    if (not terminated) { return { ok = false, code = 0, body = "" }; };
+    return osc_parse_reply(.str_from_bytes(buf));
+};
+
+// Send an OSC query while raw mode is already active and read the matching reply.
+pro[exp] osc_query_raw_ms(request: str, expected_code: int, timeout_ms: int): OscReply = {
+    var _w: str = std::io::write(request);
+    var[mut] rep: OscReply = { ok = false, code = 0, body = "" };
+    var[mut] tries: int = 0;
+    while (tries < 4) {
+        rep = osc_read_reply_ms(timeout_ms);
+        if (not rep.ok) { break; };
+        if (expected_code < 0 or rep.code == expected_code) { break; };
+        tries = tries + 1;
+    };
+    if (rep.ok and expected_code >= 0 and rep.code != expected_code) {
+        rep.ok = false;
+    };
+    return rep;
+};
+
+// Send an OSC query synchronously over the live TTY and read the matching reply.
+pro[exp] osc_query_ms(request: str, expected_code: int, timeout_ms: int): OscReply = {
+    if (not std::term::isatty(std::term::STDIN) or not std::term::isatty(std::term::STDOUT)) {
+        return { ok = false, code = 0, body = "" };
+    };
+    var _raw_on: bol = std::term::raw_mode(true);
+    var rep: OscReply = osc_query_raw_ms(request, expected_code, timeout_ms);
+    var _raw_off: bol = std::term::raw_mode(false);
+    return rep;
+};

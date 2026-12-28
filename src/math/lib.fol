@@ -1,0 +1,198 @@
+// Scalar math, clamping, integer narrowing, powers, angles, and Ottosson toe curves.
+
+use std: pkg = {"std"};
+
+con[exp] PI: flt = 3.141592653589793;
+con[exp] TAU: flt = 6.283185307179586;
+con[exp] DEG_TO_RAD_K: flt = 0.017453292519943295;
+con[exp] RAD_TO_DEG_K: flt = 57.29577951308232;
+
+fun[exp] clamp_int(v: int, lo: int, hi: int): int = {
+    if (v < lo) { return lo; };
+    if (v > hi) { return hi; };
+    return v;
+};
+
+thm[exp] clamp_int_bounds(v, lo, hi: int):
+lo <= hi -> lo <= clamp_int(v, lo, hi) and clamp_int(v, lo, hi) <= hi = prf {
+    fix h;
+    unf clamp_int;
+    lia;
+};
+
+fun[exp] clamp_flt(v: flt, lo: flt, hi: flt): flt = {
+    if (v != v or v < lo) { return lo; };
+    if (v > hi) { return hi; };
+    return v;
+};
+
+fun[exp] clamp01(v: flt): flt = {
+    if (v != v or v <= 0.0) { return 0.0; };
+    if (v >= 1.0) { return 1.0; };
+    return v;
+};
+
+fun[exp] abs_flt(v: flt): flt = {
+    if (v < 0.0) { return 0.0 - v; };
+    return v;
+};
+
+fun[exp] min_flt(a: flt, b: flt): flt = {
+    if (a < b) { return a; };
+    return b;
+};
+
+fun[exp] max_flt(a: flt, b: flt): flt = {
+    if (a > b) { return a; };
+    return b;
+};
+
+fun[exp] to_u8(n: int): u8 = {
+    return .narrow(clamp_int(n, 0, 255)) || 0;
+};
+
+fun[exp] from_u8(b: u8): int = {
+    return .widen(b);
+};
+
+fun[exp] to_u16(n: int): u16 = {
+    return .narrow(clamp_int(n, 0, 65535)) || 0;
+};
+
+fun[exp] from_u16(v: u16): int = {
+    return .widen(v);
+};
+
+fun[exp] round_int(v: flt): int = {
+    if (v >= 0.0) {
+        return .flt_to_int(v + 0.5);
+    };
+    return 0 - .flt_to_int((0.0 - v) + 0.5);
+};
+
+fun[exp] floor_int(v: flt): int = {
+    var i: int = .flt_to_int(v);
+    if (.int_to_flt(i) > v) { return i - 1; };
+    return i;
+};
+
+fun[exp] ceil_int(v: flt): int = {
+    var i: int = .flt_to_int(v);
+    if (.int_to_flt(i) < v) { return i + 1; };
+    return i;
+};
+
+fun[exp] pow_pos(x: flt, y: flt): flt = {
+    if (x <= 0.0) { return 0.0; };
+    return .exp(y * .ln(x));
+};
+
+fun[exp] pow_flt(x: flt, y: flt): flt = {
+    if (y == 0.0) { return 1.0; };
+    if (x == 0.0) { return 0.0; };
+    if (x > 0.0) { return .exp(y * .ln(x)); };
+    return 0.0 - .exp(y * .ln(0.0 - x));
+};
+
+fun[exp] cbrt_signed(x: flt): flt = {
+    if (x == 0.0) { return 0.0; };
+    if (x > 0.0) { return .exp((1.0 / 3.0) * .ln(x)); };
+    return 0.0 - .exp((1.0 / 3.0) * .ln(0.0 - x));
+};
+
+fun[exp] cbrt(x: flt): flt = {
+    return cbrt_signed(x);
+};
+
+fun[exp] hypot2(a: flt, b: flt): flt = {
+    var ax: flt = abs_flt(a);
+    var ay: flt = abs_flt(b);
+    if ((ax - ax) != 0.0 and ax == ax) { return ax; };
+    if ((ay - ay) != 0.0 and ay == ay) { return ay; };
+    if (ax != ax or ay != ay) { return 0.0 / 0.0; };
+    var hi: flt = max_flt(ax, ay);
+    var lo: flt = min_flt(ax, ay);
+    if (hi == 0.0) { return 0.0; };
+    var r: flt = lo / hi;
+    return hi * .sqrt(1.0 + (r * r));
+};
+
+fun[exp] fmod_pos(x: flt, m: flt): flt = {
+    if (m != m or m <= 0.0 or (m - m) != 0.0 or x != x or (x - x) != 0.0) { return 0.0; };
+    var[mut] r: flt = x;
+    var ax: flt = abs_flt(r);
+    if ((ax / m) >= 1000000000000.0) {
+        var[mut] step: flt = m;
+        while ((step * 2.0) <= ax and (step * 2.0) > step) {
+            step = step * 2.0;
+        };
+        while (abs_flt(r) >= m and step >= m) {
+            if (r >= step) { r = r - step; }
+            else if (r <= (0.0 - step)) { r = r + step; };
+            step = step * 0.5;
+        };
+    } else {
+        var q: int = .flt_to_int(r / m);
+        r = r - (.int_to_flt(q) * m);
+    };
+    if (r < 0.0) { r = r + m; };
+    if (r >= m) { r = r - m; };
+    if (r < 0.0 or r >= m) { return 0.0; };
+    if (r == 0.0) { return 0.0; };
+    return r;
+};
+
+fun[exp] wrap_deg(deg: flt): flt = {
+    return fmod_pos(deg, 360.0);
+};
+
+fun[exp] lerp(a: flt, b: flt, t: flt): flt = {
+    return a + ((b - a) * t);
+};
+
+fun[exp] inv_lerp(a: flt, b: flt, v: flt): flt = {
+    var d: flt = b - a;
+    if (abs_flt(d) < 0.000000000001) { return 0.0; };
+    return (v - a) / d;
+};
+
+fun[exp] smoothstep(edge0: flt, edge1: flt, x: flt): flt = {
+    var t: flt = clamp01(inv_lerp(edge0, edge1, x));
+    return t * t * (3.0 - (2.0 * t));
+};
+
+fun[exp] deg_to_rad(deg: flt): flt = {
+    return deg * DEG_TO_RAD_K;
+};
+
+fun[exp] rad_to_deg(rad: flt): flt = {
+    return rad * RAD_TO_DEG_K;
+};
+
+fun[exp] turn_to_deg(turns: flt): flt = {
+    return turns * 360.0;
+};
+
+fun[exp] grad_to_deg(grads: flt): flt = {
+    return grads * 0.9;
+};
+
+// Ottosson toe-corrected perceptual lightness (OKLab L <-> Lr).
+fun[exp] tone_toe(x: flt): flt = {
+    if (x <= 0.0) { return 0.0; };
+    if (x >= 1.0) { return 1.0; };
+    var k1: flt = 0.206;
+    var k2: flt = 0.03;
+    var k3: flt = (1.0 + k1) / (1.0 + k2);
+    var d: flt = (k3 * x) - k1;
+    return clamp01(0.5 * (d + .sqrt((d * d) + (4.0 * k2 * k3 * x))));
+};
+
+fun[exp] tone_toe_inv(lr: flt): flt = {
+    if (lr <= 0.0) { return 0.0; };
+    if (lr >= 1.0) { return 1.0; };
+    var k1: flt = 0.206;
+    var k2: flt = 0.03;
+    var k3: flt = (1.0 + k1) / (1.0 + k2);
+    return clamp01(((lr * lr) + (k1 * lr)) / (k3 * (lr + k2)));
+};

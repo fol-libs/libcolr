@@ -1,0 +1,200 @@
+// Gamut membership checks, clamping, and constant-hue OKLCH gamut mapping.
+
+fun[exp] in_gamut_rgb_eps(v: math::Vec3, eps: flt): bol = {
+    return v.x >= (0.0 - eps) and v.x <= (1.0 + eps)
+    and v.y >= (0.0 - eps) and v.y <= (1.0 + eps)
+    and v.z >= (0.0 - eps) and v.z <= (1.0 + eps);
+};
+
+fun[exp] in_gamut_rgb(v: math::Vec3): bol = {
+    return in_gamut_rgb_eps(v, 0.000001);
+};
+
+fun[exp] clamp_rgb(v: math::Vec3): math::Vec3 = {
+    return {
+        x = math::clamp01(v.x),
+        y = math::clamp01(v.y),
+        z = math::clamp01(v.z),
+    };
+};
+
+fun[exp] oklab_to_lin_srgb_vec(ok_l: flt, ok_a: flt, ok_b: flt): math::Vec3 = {
+    var lc: flt = ok_l + (0.3963377774 * ok_a) + (0.2158037573 * ok_b);
+    var mc: flt = ok_l - (0.1055613458 * ok_a) - (0.0638541728 * ok_b);
+    var sc: flt = ok_l - (0.0894841775 * ok_a) - (1.2914855480 * ok_b);
+    var l: flt = lc * lc * lc;
+    var m: flt = mc * mc * mc;
+    var s: flt = sc * sc * sc;
+    return {
+        x = (4.0767416621 * l) - (3.3077115913 * m) + (0.2309699292 * s),
+        y = (0.0 - (1.2684380046 * l)) + (2.6097574011 * m) - (0.3413193965 * s),
+        z = (0.0 - (0.0041960863 * l)) - (0.7034186147 * m) + (1.7076147010 * s),
+    };
+};
+
+fun[exp] oklab_in_srgb(ok_l: flt, ok_a: flt, ok_b: flt): bol = {
+    return in_gamut_rgb(oklab_to_lin_srgb_vec(ok_l, ok_a, ok_b));
+};
+
+fun[exp] oklab_in_srgb_eps(ok_l: flt, ok_a: flt, ok_b: flt, eps: flt): bol = {
+    return in_gamut_rgb_eps(oklab_to_lin_srgb_vec(ok_l, ok_a, ok_b), eps);
+};
+
+// Binary-search chroma reduction at constant OKLab L and hue into sRGB gamut.
+fun[exp] gamut_map_oklab_to_lin_srgb(ok_l: flt, ok_a: flt, ok_b: flt, iters: int): math::Vec3 = {
+    if (ok_l != ok_l or ok_l <= 0.0) { return math::vec3(0.0, 0.0, 0.0); };
+    if (ok_l >= 1.0) { return math::vec3(1.0, 1.0, 1.0); };
+    if (ok_a != ok_a or ok_b != ok_b) { return clamp_rgb(oklab_to_lin_srgb_vec(ok_l, 0.0, 0.0)); };
+    var a_inf: bol = (ok_a - ok_a) != 0.0;
+    var b_inf: bol = (ok_b - ok_b) != 0.0;
+    var[mut] sa: flt = ok_a;
+    var[mut] sb: flt = ok_b;
+    if (a_inf or b_inf) {
+        if (a_inf) {
+            if (ok_a > 0.0) { sa = 1.0; } else { sa = 0.0 - 1.0; };
+        } else {
+            sa = 0.0;
+        };
+        if (b_inf) {
+            if (ok_b > 0.0) { sb = 1.0; } else { sb = 0.0 - 1.0; };
+        } else {
+            sb = 0.0;
+        };
+        var dch: flt = math::hypot2(sa, sb);
+        if (dch > 0.0) {
+            var dsc: flt = 0.6 / dch;
+            sa = sa * dsc;
+            sb = sb * dsc;
+        };
+    } else {
+        var max_ab: flt = math::max_flt(math::abs_flt(sa), math::abs_flt(sb));
+        if (max_ab <= 10.0) {
+            var direct: math::Vec3 = oklab_to_lin_srgb_vec(ok_l, sa, sb);
+            if (in_gamut_rgb(direct)) { return clamp_rgb(direct); };
+        };
+        if (max_ab > 0.6) {
+            sa = sa / max_ab;
+            sb = sb / max_ab;
+            var ch: flt = math::hypot2(sa, sb);
+            if (ch > 0.0) {
+                var sc: flt = 0.6 / ch;
+                sa = sa * sc;
+                sb = sb * sc;
+            };
+        } else {
+            var ch: flt = math::hypot2(sa, sb);
+            if (ch > 0.6) {
+                var sc: flt = 0.6 / ch;
+                sa = sa * sc;
+                sb = sb * sc;
+            };
+        };
+    };
+    var[mut] n_iters: int = iters;
+    if (n_iters <= 0) { n_iters = 16; } else if (n_iters > 54) { n_iters = 54; };
+    var[mut] lo: flt = 0.0;
+    var[mut] hi: flt = 1.0;
+    var[mut] i: int = 0;
+    while (i < n_iters) {
+        var mid: flt = (lo + hi) * 0.5;
+        if (oklab_in_srgb(ok_l, sa * mid, sb * mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        };
+        i = i + 1;
+    };
+    return clamp_rgb(oklab_to_lin_srgb_vec(ok_l, sa * lo, sb * lo));
+};
+
+fun[exp] gamut_map_oklab_to_srgb(ok_l: flt, ok_a: flt, ok_b: flt): math::Vec3 = {
+    var lin: math::Vec3 = gamut_map_oklab_to_lin_srgb(ok_l, ok_a, ok_b, 16);
+    return {
+        x = encoding::linear_to_srgb(lin.x),
+        y = encoding::linear_to_srgb(lin.y),
+        z = encoding::linear_to_srgb(lin.z),
+    };
+};
+
+// Binary-search chroma reduction at constant OKLCH L and hue into an arbitrary target RgbSpace.
+fun[exp] gamut_map_oklch(ok_l: flt, ok_c: flt, ok_h_deg: flt, dst[bor]: RgbSpace): math::Vec3 = {
+    if (ok_l != ok_l or ok_l <= 0.0) { return math::vec3(0.0, 0.0, 0.0); };
+    if (ok_l >= 1.0) { return math::vec3(1.0, 1.0, 1.0); };
+    var srgb_lin_sp: RgbSpace = space_linear_srgb();
+    var[mut] srgb_to_dst: math::Mat3 = math::mat3_mul_mat([bor]dst.from_xyz, [bor]srgb_lin_sp.to_xyz);
+    if (not wp_eq(srgb_lin_sp.wp, dst.wp)) {
+        var cat: math::Mat3 = adapt::adapt_matrix(srgb_lin_sp.wp, dst.wp, adapt::AdaptMethod::Bradford);
+        var xyz_adapted: math::Mat3 = math::mat3_mul_mat([bor]cat, [bor]srgb_lin_sp.to_xyz);
+        srgb_to_dst = math::mat3_mul_mat([bor]dst.from_xyz, [bor]xyz_adapted);
+    };
+    if (ok_c != ok_c or ok_c <= 0.0 or ok_h_deg != ok_h_deg or (ok_h_deg - ok_h_deg) != 0.0) {
+        var gray_lin: math::Vec3 = clamp_rgb(math::mat3_mul_vec([bor]srgb_to_dst, oklab_to_lin_srgb_vec(ok_l, 0.0, 0.0)));
+        return math::vec3(
+            encoding::encode_channel(gray_lin.x, [bor]dst.transfer),
+            encoding::encode_channel(gray_lin.y, [bor]dst.transfer),
+            encoding::encode_channel(gray_lin.z, [bor]dst.transfer),
+        );
+    };
+    var hr: flt = math::deg_to_rad(math::wrap_deg(ok_h_deg));
+    var cos_h: flt = .cos(hr);
+    var sin_h: flt = .sin(hr);
+    var c_inf: bol = (ok_c - ok_c) != 0.0;
+    if (not c_inf and ok_c <= 1.5) {
+        var ok_a: flt = ok_c * cos_h;
+        var ok_b: flt = ok_c * sin_h;
+        var direct_lin: math::Vec3 = math::mat3_mul_vec([bor]srgb_to_dst, oklab_to_lin_srgb_vec(ok_l, ok_a, ok_b));
+        if (in_gamut_rgb(direct_lin)) {
+            var c: math::Vec3 = clamp_rgb(direct_lin);
+            return math::vec3(
+                encoding::encode_channel(c.x, [bor]dst.transfer),
+                encoding::encode_channel(c.y, [bor]dst.transfer),
+                encoding::encode_channel(c.z, [bor]dst.transfer),
+            );
+        };
+    };
+    var[mut] c_bound: flt = 1.5;
+    if (not c_inf and ok_c < 1.5) { c_bound = ok_c; };
+    var sa: flt = c_bound * cos_h;
+    var sb: flt = c_bound * sin_h;
+    var[mut] lo: flt = 0.0;
+    var[mut] hi: flt = 1.0;
+    var[mut] i: int = 0;
+    while (i < 20) {
+        var mid: flt = (lo + hi) * 0.5;
+        var dl: math::Vec3 = math::mat3_mul_vec([bor]srgb_to_dst, oklab_to_lin_srgb_vec(ok_l, sa * mid, sb * mid));
+        if (in_gamut_rgb(dl)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        };
+        i = i + 1;
+    };
+    var out_lin: math::Vec3 = clamp_rgb(math::mat3_mul_vec([bor]srgb_to_dst, oklab_to_lin_srgb_vec(ok_l, sa * lo, sb * lo)));
+    return math::vec3(
+        encoding::encode_channel(out_lin.x, [bor]dst.transfer),
+        encoding::encode_channel(out_lin.y, [bor]dst.transfer),
+        encoding::encode_channel(out_lin.z, [bor]dst.transfer),
+    );
+};
+
+// Map an out-of-gamut encoded sRGB vector into target RgbSpace via constant-hue OKLCH chroma reduction.
+fun[exp] clip_perceptual(srgb_vec: math::Vec3, dst[bor]: RgbSpace): math::Vec3 = {
+    if (srgb_vec.x != srgb_vec.x or srgb_vec.y != srgb_vec.y or srgb_vec.z != srgb_vec.z) {
+        return math::vec3(0.0, 0.0, 0.0);
+    };
+    var sx: flt = math::clamp_flt(srgb_vec.x, 0.0 - 10000000000.0, 10000000000.0);
+    var sy: flt = math::clamp_flt(srgb_vec.y, 0.0 - 10000000000.0, 10000000000.0);
+    var sz: flt = math::clamp_flt(srgb_vec.z, 0.0 - 10000000000.0, 10000000000.0);
+    var lr: flt = encoding::srgb_to_linear(sx);
+    var lg: flt = encoding::srgb_to_linear(sy);
+    var lb: flt = encoding::srgb_to_linear(sz);
+    var l: flt = math::cbrt_signed((0.4122214708 * lr) + (0.5363325363 * lg) + (0.0514459929 * lb));
+    var m: flt = math::cbrt_signed((0.2119034982 * lr) + (0.6806995451 * lg) + (0.1073969566 * lb));
+    var s: flt = math::cbrt_signed((0.0883024619 * lr) + (0.2817188376 * lg) + (0.6299787005 * lb));
+    var ok_l: flt = (0.2104542553 * l) + (0.7936177850 * m) - (0.0040720468 * s);
+    var ok_a: flt = (1.9779984951 * l) - (2.4285922050 * m) + (0.4505937099 * s);
+    var ok_b: flt = (0.0259040371 * l) + (0.7827717662 * m) - (0.8086757660 * s);
+    var ok_c: flt = math::hypot2(ok_a, ok_b);
+    var ok_h: flt = math::wrap_deg(math::rad_to_deg(.atan2(ok_b, ok_a)));
+    return gamut_map_oklch(ok_l, ok_c, ok_h, dst);
+};

@@ -1,0 +1,241 @@
+// Premultiplied alpha, all W3C Porter-Duff compositing operators, and separable/non-separable blend modes.
+
+con[exp] BLEND_SOURCE_OVER: u8 = 0;
+con[exp] BLEND_MULTIPLY: u8 = 1;
+con[exp] BLEND_SCREEN: u8 = 2;
+con[exp] BLEND_OVERLAY: u8 = 3;
+con[exp] BLEND_DARKEN: u8 = 4;
+con[exp] BLEND_LIGHTEN: u8 = 5;
+con[exp] BLEND_COLOR_DODGE: u8 = 6;
+con[exp] BLEND_COLOR_BURN: u8 = 7;
+con[exp] BLEND_HARD_LIGHT: u8 = 8;
+con[exp] BLEND_SOFT_LIGHT: u8 = 9;
+con[exp] BLEND_DIFFERENCE: u8 = 10;
+con[exp] BLEND_EXCLUSION: u8 = 11;
+con[exp] BLEND_HUE: u8 = 12;
+con[exp] BLEND_SATURATION: u8 = 13;
+con[exp] BLEND_COLOR: u8 = 14;
+con[exp] BLEND_LUMINOSITY: u8 = 15;
+
+// W3C Porter-Duff compositing operators.
+con[exp] PD_CLEAR: u8 = 0;
+con[exp] PD_COPY: u8 = 1;
+con[exp] PD_DESTINATION: u8 = 2;
+con[exp] PD_SOURCE_OVER: u8 = 3;
+con[exp] PD_DESTINATION_OVER: u8 = 4;
+con[exp] PD_SOURCE_IN: u8 = 5;
+con[exp] PD_DESTINATION_IN: u8 = 6;
+con[exp] PD_SOURCE_OUT: u8 = 7;
+con[exp] PD_DESTINATION_OUT: u8 = 8;
+con[exp] PD_SOURCE_ATOP: u8 = 9;
+con[exp] PD_DESTINATION_ATOP: u8 = 10;
+con[exp] PD_XOR: u8 = 11;
+con[exp] PD_LIGHTER: u8 = 12;
+
+typ[exp] RgbaCh: rec = {
+    r: flt,
+    g: flt,
+    b: flt,
+    a: flt,
+};
+
+typ[exp] PremulRgba: rec = {
+    r: flt,
+    g: flt,
+    b: flt,
+    a: flt,
+};
+
+fun[exp] premultiply(c: RgbaCh): PremulRgba = {
+    var a: flt = math::clamp01(c.a);
+    return { r = c.r * a, g = c.g * a, b = c.b * a, a = a };
+};
+
+fun[exp] unpremultiply(p: PremulRgba): RgbaCh = {
+    var a: flt = math::clamp01(p.a);
+    if (a <= 0.000000001) {
+        return { r = 0.0, g = 0.0, b = 0.0, a = 0.0 };
+    };
+    return { r = p.r / a, g = p.g / a, b = p.b / a, a = a };
+};
+
+fun[exp] blend_sep_channel(cb: flt, cs: flt, mode: u8): flt = {
+    if (mode == BLEND_MULTIPLY) { return cb * cs; };
+    if (mode == BLEND_SCREEN) { return cb + cs - (cb * cs); };
+    if (mode == BLEND_OVERLAY) {
+        if (cb <= 0.5) { return 2.0 * cb * cs; };
+        return 1.0 - (2.0 * (1.0 - cb) * (1.0 - cs));
+    };
+    if (mode == BLEND_DARKEN) { return math::min_flt(cb, cs); };
+    if (mode == BLEND_LIGHTEN) { return math::max_flt(cb, cs); };
+    if (mode == BLEND_COLOR_DODGE) {
+        if (cb <= 0.0) { return 0.0; };
+        if (cs >= 1.0) { return 1.0; };
+        return math::min_flt(1.0, cb / (1.0 - cs));
+    };
+    if (mode == BLEND_COLOR_BURN) {
+        if (cb >= 1.0) { return 1.0; };
+        if (cs <= 0.0) { return 0.0; };
+        return 1.0 - math::min_flt(1.0, (1.0 - cb) / cs);
+    };
+    if (mode == BLEND_HARD_LIGHT) {
+        if (cs <= 0.5) { return 2.0 * cb * cs; };
+        return 1.0 - (2.0 * (1.0 - cb) * (1.0 - cs));
+    };
+    if (mode == BLEND_SOFT_LIGHT) {
+        if (cs <= 0.5) {
+            return cb - ((1.0 - (2.0 * cs)) * cb * (1.0 - cb));
+        };
+        var[mut] d: flt = .sqrt(math::clamp01(cb));
+        if (cb <= 0.25) {
+            d = ((((16.0 * cb) - 12.0) * cb) + 4.0) * cb;
+        };
+        return cb + (((2.0 * cs) - 1.0) * (d - cb));
+    };
+    if (mode == BLEND_DIFFERENCE) { return math::abs_flt(cb - cs); };
+    if (mode == BLEND_EXCLUSION) { return cb + cs - (2.0 * cb * cs); };
+    return cs;
+};
+
+fun w3c_lum(c: math::Vec3): flt = {
+    return (0.3 * c.x) + (0.59 * c.y) + (0.11 * c.z);
+};
+
+fun w3c_sat(c: math::Vec3): flt = {
+    var mx: flt = math::max_flt(c.x, math::max_flt(c.y, c.z));
+    var mn: flt = math::min_flt(c.x, math::min_flt(c.y, c.z));
+    return mx - mn;
+};
+
+fun w3c_clip_color(c: math::Vec3): math::Vec3 = {
+    var l: flt = w3c_lum(c);
+    var n: flt = math::min_flt(c.x, math::min_flt(c.y, c.z));
+    var x: flt = math::max_flt(c.x, math::max_flt(c.y, c.z));
+    var[mut] r: flt = c.x;
+    var[mut] g: flt = c.y;
+    var[mut] b: flt = c.z;
+    if (n < 0.0 and (l - n) > 0.000000001) {
+        r = l + (((r - l) * l) / (l - n));
+        g = l + (((g - l) * l) / (l - n));
+        b = l + (((b - l) * l) / (l - n));
+    };
+    if (x > 1.0 and (x - l) > 0.000000001) {
+        r = l + (((r - l) * (1.0 - l)) / (x - l));
+        g = l + (((g - l) * (1.0 - l)) / (x - l));
+        b = l + (((b - l) * (1.0 - l)) / (x - l));
+    };
+    return { x = math::clamp01(r), y = math::clamp01(g), z = math::clamp01(b) };
+};
+
+fun w3c_set_lum(c: math::Vec3, l: flt): math::Vec3 = {
+    var d: flt = l - w3c_lum(c);
+    return w3c_clip_color({ x = c.x + d, y = c.y + d, z = c.z + d });
+};
+
+fun w3c_set_sat(c: math::Vec3, s: flt): math::Vec3 = {
+    var mn: flt = math::min_flt(c.x, math::min_flt(c.y, c.z));
+    var mx: flt = math::max_flt(c.x, math::max_flt(c.y, c.z));
+    if ((mx - mn) <= 0.000000001) {
+        return { x = 0.0, y = 0.0, z = 0.0 };
+    };
+    var scale: flt = s / (mx - mn);
+    return {
+        x = (c.x - mn) * scale,
+        y = (c.y - mn) * scale,
+        z = (c.z - mn) * scale,
+    };
+};
+
+fun blend_rgb(dst: math::Vec3, src: math::Vec3, mode: u8): math::Vec3 = {
+    if (mode == BLEND_HUE) {
+        return w3c_set_lum(w3c_set_sat(src, w3c_sat(dst)), w3c_lum(dst));
+    };
+    if (mode == BLEND_SATURATION) {
+        return w3c_set_lum(w3c_set_sat(dst, w3c_sat(src)), w3c_lum(dst));
+    };
+    if (mode == BLEND_COLOR) {
+        return w3c_set_lum(src, w3c_lum(dst));
+    };
+    if (mode == BLEND_LUMINOSITY) {
+        return w3c_set_lum(dst, w3c_lum(src));
+    };
+    return {
+        x = blend_sep_channel(dst.x, src.x, mode),
+        y = blend_sep_channel(dst.y, src.y, mode),
+        z = blend_sep_channel(dst.z, src.z, mode),
+    };
+};
+
+// Composite straight-alpha src over dst using W3C Compositing & Blending Level 1.
+fun[exp] composite(src: RgbaCh, dst: RgbaCh, mode: u8): RgbaCh = {
+    var sa: flt = math::clamp01(src.a);
+    var ba: flt = math::clamp01(dst.a);
+    var sr: flt = math::clamp01(src.r);
+    var sg: flt = math::clamp01(src.g);
+    var sb: flt = math::clamp01(src.b);
+    var dr: flt = math::clamp01(dst.r);
+    var dg: flt = math::clamp01(dst.g);
+    var db: flt = math::clamp01(dst.b);
+    var ao: flt = sa + (ba * (1.0 - sa));
+    if (ao <= 0.000000001) {
+        return { r = 0.0, g = 0.0, b = 0.0, a = 0.0 };
+    };
+    var bl: math::Vec3 = blend_rgb(math::vec3(dr, dg, db), math::vec3(sr, sg, sb), mode);
+    var cr: flt = ((1.0 - ba) * sr) + (ba * bl.x);
+    var cg: flt = ((1.0 - ba) * sg) + (ba * bl.y);
+    var cb: flt = ((1.0 - ba) * sb) + (ba * bl.z);
+    var out_r: flt = ((sa * cr) + (ba * (1.0 - sa) * dr)) / ao;
+    var out_g: flt = ((sa * cg) + (ba * (1.0 - sa) * dg)) / ao;
+    var out_b: flt = ((sa * cb) + (ba * (1.0 - sa) * db)) / ao;
+    return {
+        r = math::clamp01(out_r),
+        g = math::clamp01(out_g),
+        b = math::clamp01(out_b),
+        a = ao,
+    };
+};
+
+fun[exp] blend(src: RgbaCh, dst: RgbaCh, mode: u8): RgbaCh = {
+    return composite(src, dst, mode);
+};
+
+// Composite straight-alpha src and dst using any W3C Porter-Duff operator.
+fun[exp] porter_duff(src: RgbaCh, dst: RgbaCh, op: u8): RgbaCh = {
+    var sa: flt = math::clamp01(src.a);
+    var ba: flt = math::clamp01(dst.a);
+    var sr: flt = math::clamp01(src.r);
+    var sg: flt = math::clamp01(src.g);
+    var sb: flt = math::clamp01(src.b);
+    var dr: flt = math::clamp01(dst.r);
+    var dg: flt = math::clamp01(dst.g);
+    var db: flt = math::clamp01(dst.b);
+    var[mut] fa: flt = 0.0;
+    var[mut] fb: flt = 0.0;
+    if (op == PD_CLEAR) { fa = 0.0; fb = 0.0; }
+    else if (op == PD_COPY) { fa = 1.0; fb = 0.0; }
+    else if (op == PD_DESTINATION) { fa = 0.0; fb = 1.0; }
+    else if (op == PD_SOURCE_OVER) { fa = 1.0; fb = 1.0 - sa; }
+    else if (op == PD_DESTINATION_OVER) { fa = 1.0 - ba; fb = 1.0; }
+    else if (op == PD_SOURCE_IN) { fa = ba; fb = 0.0; }
+    else if (op == PD_DESTINATION_IN) { fa = 0.0; fb = sa; }
+    else if (op == PD_SOURCE_OUT) { fa = 1.0 - ba; fb = 0.0; }
+    else if (op == PD_DESTINATION_OUT) { fa = 0.0; fb = 1.0 - sa; }
+    else if (op == PD_SOURCE_ATOP) { fa = ba; fb = 1.0 - sa; }
+    else if (op == PD_DESTINATION_ATOP) { fa = 1.0 - ba; fb = sa; }
+    else if (op == PD_XOR) { fa = 1.0 - ba; fb = 1.0 - sa; }
+    else if (op == PD_LIGHTER) { fa = 1.0; fb = 1.0; }
+    else { fa = 1.0; fb = 1.0 - sa; };
+    var ao: flt = math::clamp01((sa * fa) + (ba * fb));
+    if (ao <= 0.000000001) {
+        return { r = 0.0, g = 0.0, b = 0.0, a = 0.0 };
+    };
+    var pr: flt = (sa * fa * sr) + (ba * fb * dr);
+    var pg: flt = (sa * fa * sg) + (ba * fb * dg);
+    var pb: flt = (sa * fa * sb) + (ba * fb * db);
+    return {
+        r = math::clamp01(pr / ao),
+        g = math::clamp01(pg / ao),
+        b = math::clamp01(pb / ao),
+        a = ao,
+    };
+};

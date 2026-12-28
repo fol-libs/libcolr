@@ -1,0 +1,440 @@
+// Packed 24-bit 0xRRGGBB fast-path color, blending, LUT, and tone helpers.
+
+fun[exp] u24_pack(r: int, g: int, b: int): int = {
+    var rc: int = math::clamp_int(r, 0, 255);
+    var gc: int = math::clamp_int(g, 0, 255);
+    var bc: int = math::clamp_int(b, 0, 255);
+    return .shl(rc, 16) + .shl(gc, 8) + bc;
+};
+
+fun[exp] u24_r(rgb: int): int = {
+    return .bit_and(.shr(rgb, 16), 255);
+};
+
+fun[exp] u24_g(rgb: int): int = {
+    return .bit_and(.shr(rgb, 8), 255);
+};
+
+fun[exp] u24_b(rgb: int): int = {
+    return .bit_and(rgb, 255);
+};
+
+fun[exp] color_to_u24(c: Color): int = {
+    var rgb: Rgb8 = color_resolve_rgb8(c);
+    return u24_pack(math::from_u8(rgb.r), math::from_u8(rgb.g), math::from_u8(rgb.b));
+};
+
+fun[exp] color_from_u24(rgb: int): Color = {
+    return {
+        kind = KIND_RGB,
+        r = math::to_u8(u24_r(rgb)),
+        g = math::to_u8(u24_g(rgb)),
+        b = math::to_u8(u24_b(rgb)),
+        a = 255,
+        tone = 0,
+        tone_mode = TONE_MODE_DEFAULT,
+    };
+};
+
+// Pack transparency percentage (0..100) into bits 24..31.
+fun[exp] u24_pack_with_trans(rgb: int, trans_100: int): int = {
+    var clean: int = .bit_and(rgb, 0xFFFFFF);
+    if (trans_100 <= 0) { return clean; };
+    var t: int = math::clamp_int(trans_100, 0, 100);
+    var u8v: int = ((t * 255) + 50) / 100;
+    return .bit_or(.shl(u8v, 24), clean);
+};
+
+// Integer sRGB blend by 0..100 opacity percentage.
+fun[exp] u24_blend_srgb(fg: int, bg: int, pct: int): int = {
+    if (pct >= 100) { return .bit_and(fg, 0xFFFFFF); };
+    if (pct <= 0) { return .bit_and(bg, 0xFFFFFF); };
+    var inv: int = 100 - pct;
+    var rr: int = ((u24_r(fg) * pct) + (u24_r(bg) * inv) + 50) / 100;
+    var rg: int = ((u24_g(fg) * pct) + (u24_g(bg) * inv) + 50) / 100;
+    var rb: int = ((u24_b(fg) * pct) + (u24_b(bg) * inv) + 50) / 100;
+    return u24_pack(rr, rg, rb);
+};
+
+// Integer sRGB blend by 0..255 alpha.
+fun[exp] u24_blend_u8(src: int, dst: int, a: int): int = {
+    if (a >= 255) { return .bit_and(src, 0xFFFFFF); };
+    if (a <= 0) { return .bit_and(dst, 0xFFFFFF); };
+    var inv: int = 255 - a;
+    var rr: int = ((u24_r(src) * a) + (u24_r(dst) * inv) + 127) / 255;
+    var rg: int = ((u24_g(src) * a) + (u24_g(dst) * inv) + 127) / 255;
+    var rb: int = ((u24_b(src) * a) + (u24_b(dst) * inv) + 127) / 255;
+    return u24_pack(rr, rg, rb);
+};
+
+// Truncating integer sRGB blend by 0..100 opacity.
+fun[exp] u24_blend_dim(fg: int, bg: int, pct: int): int = {
+    if (pct >= 100) { return .bit_and(fg, 0xFFFFFF); };
+    if (pct <= 0) { return .bit_and(bg, 0xFFFFFF); };
+    var inv: int = 100 - pct;
+    var rr: int = ((u24_r(fg) * pct) + (u24_r(bg) * inv)) / 100;
+    var rg: int = ((u24_g(fg) * pct) + (u24_g(bg) * inv)) / 100;
+    var rb: int = ((u24_b(fg) * pct) + (u24_b(bg) * inv)) / 100;
+    return u24_pack(rr, rg, rb);
+};
+
+// Packed CPU blend modes (0=over, 1=add, 2=screen, 3=multiply, 4=inv-overlay).
+fun[exp] u24_blend_mode_u8(src: int, dst: int, a: int, mode: int): int = {
+    if (a <= 0) { return .bit_and(dst, 0xFFFFFF); };
+    var sr: int = u24_r(src);
+    var sg: int = u24_g(src);
+    var sb: int = u24_b(src);
+    var dr: int = u24_r(dst);
+    var dg: int = u24_g(dst);
+    var db: int = u24_b(dst);
+    var[mut] br: int = sr;
+    var[mut] bgc: int = sg;
+    var[mut] bb: int = sb;
+    if (mode == 1) {
+        br = .min(255, dr + sr);
+        bgc = .min(255, dg + sg);
+        bb = .min(255, db + sb);
+    } else if (mode == 2) {
+        br = 255 - (((255 - dr) * (255 - sr) + 127) / 255);
+        bgc = 255 - (((255 - dg) * (255 - sg) + 127) / 255);
+        bb = 255 - (((255 - db) * (255 - sb) + 127) / 255);
+    } else if (mode == 3) {
+        br = ((dr * sr) + 127) / 255;
+        bgc = ((dg * sg) + 127) / 255;
+        bb = ((db * sb) + 127) / 255;
+    } else if (mode == 4) {
+        br = 255 - dr;
+        bgc = 255 - dg;
+        bb = 255 - db;
+    };
+    return u24_blend_u8(u24_pack(br, bgc, bb), dst, a);
+};
+
+fun[exp] u24_to_xrgb(rgb: int): int = {
+    return .bit_or(0xFF000000, .bit_and(rgb, 0xFFFFFF));
+};
+
+fun[exp] u24_opacity_to_alpha(opacity_permille: int): int = {
+    var op: int = math::clamp_int(opacity_permille, 0, 1000);
+    return ((op * 255) + 500) / 1000;
+};
+
+fun[exp] u24_to_argb_premul(rgb: int, alpha_u8: int): int = {
+    var a: int = math::clamp_int(alpha_u8, 0, 255);
+    var pr: int = ((u24_r(rgb) * a) + 127) / 255;
+    var pg: int = ((u24_g(rgb) * a) + 127) / 255;
+    var pb: int = ((u24_b(rgb) * a) + 127) / 255;
+    return .bit_or(.shl(a, 24), u24_pack(pr, pg, pb));
+};
+
+// 256-entry sRGB-to-linear LUT and 4096-entry linear-to-sRGB u8 LUT.
+fun[exp] build_srgb_to_lin_lut(): vec[flt] = {
+    var[mut] out: vec[flt] = {};
+    out.reserve(256);
+    var[mut] i: int = 0;
+    while (i < 256) {
+        out.push(encoding::srgb_to_linear(.int_to_flt(i) / 255.0));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] build_lin_to_srgb_lut(): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    out.reserve(4096);
+    var[mut] i: int = 0;
+    while (i < 4096) {
+        var enc: flt = encoding::linear_to_srgb(.int_to_flt(i) / 4095.0);
+        out.push(channel::flt_to_u8(enc));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] lin_to_u8_lut(lut[bor]: vec[u8], lin: flt): u8 = {
+    var idx: int = math::clamp_int(math::round_int(math::clamp01(lin) * 4095.0), 0, 4095);
+    if (idx >= .len(lut)) { return channel::flt_to_u8(encoding::linear_to_srgb(lin)); };
+    return lut[idx];
+};
+
+fun[exp] u24_to_rgb(rgb: int): model::Rgb = {
+    return {
+        r = .int_to_flt(u24_r(rgb)) / 255.0,
+        g = .int_to_flt(u24_g(rgb)) / 255.0,
+        b = .int_to_flt(u24_b(rgb)) / 255.0,
+    };
+};
+
+fun[exp] rgb_to_u24(c: model::Rgb): int = {
+    var ri: int = math::clamp_int(.flt_to_int((math::clamp01(c.r) * 255.0) + 0.5), 0, 255);
+    var gi: int = math::clamp_int(.flt_to_int((math::clamp01(c.g) * 255.0) + 0.5), 0, 255);
+    var bi: int = math::clamp_int(.flt_to_int((math::clamp01(c.b) * 255.0) + 0.5), 0, 255);
+    return u24_pack(ri, gi, bi);
+};
+
+fun[exp] u24_to_oklab(rgb: int): model::Oklab = {
+    return model::rgb_to_oklab(u24_to_rgb(rgb));
+};
+
+fun[exp] oklab_to_u24(ok_l: flt, ok_a: flt, ok_b: flt): int = {
+    var lin: math::Vec3 = space::oklab_to_lin_srgb_vec(ok_l, ok_a, ok_b);
+    var ri: int = math::clamp_int(.flt_to_int((encoding::linear_to_srgb(math::clamp01(lin.x)) * 255.0) + 0.5), 0, 255);
+    var gi: int = math::clamp_int(.flt_to_int((encoding::linear_to_srgb(math::clamp01(lin.y)) * 255.0) + 0.5), 0, 255);
+    var bi: int = math::clamp_int(.flt_to_int((encoding::linear_to_srgb(math::clamp01(lin.z)) * 255.0) + 0.5), 0, 255);
+    return u24_pack(ri, gi, bi);
+};
+
+// Binary-search chroma scaling into sRGB gamut using 0.0005 tolerance.
+fun[exp] oklch_gamut_u24(target_l: flt, ok_a: flt, ok_b: flt): int = {
+    if (target_l != target_l or target_l <= 0.0) { return 0x000000; };
+    if (target_l >= 1.0) { return 0xFFFFFF; };
+    if (ok_a != ok_a or ok_b != ok_b) { return oklab_to_u24(target_l, 0.0, 0.0); };
+    var a_inf: bol = (ok_a - ok_a) != 0.0;
+    var b_inf: bol = (ok_b - ok_b) != 0.0;
+    var[mut] sa: flt = ok_a;
+    var[mut] sb: flt = ok_b;
+    if (a_inf or b_inf) {
+        if (a_inf) {
+            if (ok_a > 0.0) { sa = 1.0; } else { sa = 0.0 - 1.0; };
+        } else {
+            sa = 0.0;
+        };
+        if (b_inf) {
+            if (ok_b > 0.0) { sb = 1.0; } else { sb = 0.0 - 1.0; };
+        } else {
+            sb = 0.0;
+        };
+        var dch: flt = math::hypot2(sa, sb);
+        if (dch > 0.0) {
+            var dsc: flt = 1.0 / dch;
+            sa = sa * dsc;
+            sb = sb * dsc;
+        };
+    } else {
+        var max_ab: flt = math::max_flt(math::abs_flt(sa), math::abs_flt(sb));
+        if (max_ab <= 10.0 and space::oklab_in_srgb_eps(target_l, sa, sb, 0.0005)) {
+            return oklab_to_u24(target_l, sa, sb);
+        };
+        if (max_ab > 1.0) {
+            sa = sa / max_ab;
+            sb = sb / max_ab;
+            var ch: flt = math::hypot2(sa, sb);
+            if (ch > 0.0) {
+                var sc: flt = 1.0 / ch;
+                sa = sa * sc;
+                sb = sb * sc;
+            };
+        } else {
+            var ch: flt = math::hypot2(sa, sb);
+            if (ch > 1.0) {
+                var sc: flt = 1.0 / ch;
+                sa = sa * sc;
+                sb = sb * sc;
+            };
+        };
+    };
+    var[mut] lo: flt = 0.0;
+    var[mut] hi: flt = 1.0;
+    var[mut] iter: int = 0;
+    while (iter < 10) {
+        var mid: flt = (lo + hi) * 0.5;
+        if (space::oklab_in_srgb_eps(target_l, sa * mid, sb * mid, 0.0005)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        };
+        iter = iter + 1;
+    };
+    return oklab_to_u24(target_l, sa * lo, sb * lo);
+};
+
+// Construct sRGB at OKLCH (L, C) preserving unit hue vector (ha, hb) rotated by rot_deg.
+fun[exp] oklch_from_hue_u24(l: flt, c: flt, ha: flt, hb: flt, rot_deg: flt): int = {
+    if (l != l or l <= 0.0) { return 0x000000; };
+    if (l >= 1.0) { return 0xFFFFFF; };
+    if (c != c or (c - c) != 0.0 or c <= 0.0 or ha != ha or (ha - ha) != 0.0 or hb != hb or (hb - hb) != 0.0 or rot_deg != rot_deg or (rot_deg - rot_deg) != 0.0) {
+        return oklab_to_u24(l, 0.0, 0.0);
+    };
+    var rad: flt = math::deg_to_rad(rot_deg);
+    var cs: flt = .cos(rad);
+    var sn: flt = .sin(rad);
+    var ra: flt = (ha * cs) - (hb * sn);
+    var rb: flt = (ha * sn) + (hb * cs);
+    return oklch_gamut_u24(l, ra * c, rb * c);
+};
+
+// Piecewise-linear sRGB tone ramp step.
+fun[exp] u24_tone_srgb_step(base_rgb: int, t: int): int = {
+    if (t <= 0) { return 0xFFFFFF; };
+    if (t >= 255) { return 0x000000; };
+    if (t == 128) { return .bit_and(base_rgb, 0xFFFFFF); };
+    var r: int = u24_r(base_rgb);
+    var g: int = u24_g(base_rgb);
+    var b: int = u24_b(base_rgb);
+    if (t < 128) {
+        var inv: int = 128 - t;
+        var rr: int = ((255 * inv) + (r * t) + 64) / 128;
+        var rg: int = ((255 * inv) + (g * t) + 64) / 128;
+        var rb: int = ((255 * inv) + (b * t) + 64) / 128;
+        return u24_pack(rr, rg, rb);
+    };
+    var k: int = 255 - t;
+    var rr: int = ((r * k) + 63) / 127;
+    var rg: int = ((g * k) + 63) / 127;
+    var rb: int = ((b * k) + 63) / 127;
+    return u24_pack(rr, rg, rb);
+};
+
+fun tone_oklab_from_lab_u24(base_rgb: int, ok_l: flt, ok_a: flt, ok_b: flt, t: int): int = {
+    if (t <= 0) { return 0xFFFFFF; };
+    if (t >= 255) { return 0x000000; };
+    if (t == 128) { return .bit_and(base_rgb, 0xFFFFFF); };
+    var base_lr: flt = math::tone_toe(ok_l);
+    if (t < 128) {
+        var u: flt = .int_to_flt(t) / 128.0;
+        var lr: flt = 1.0 + ((base_lr - 1.0) * u);
+        var nl: flt = math::tone_toe_inv(lr);
+        var cs: flt = .sqrt(u);
+        return oklch_gamut_u24(nl, ok_a * cs, ok_b * cs);
+    };
+    var u: flt = .int_to_flt(255 - t) / 127.0;
+    var lr: flt = base_lr * u;
+    var nl: flt = math::tone_toe_inv(lr);
+    var cs: flt = .sqrt(u);
+    return oklch_gamut_u24(nl, ok_a * cs, ok_b * cs);
+};
+
+fun tone_oklch_from_lab_u24(ok_a: flt, ok_b: flt, t: int): int = {
+    if (t <= 0) { return 0xFFFFFF; };
+    if (t >= 255) { return 0x000000; };
+    var target_lr: flt = 1.0 - (.int_to_flt(t) / 255.0);
+    var target_l: flt = math::tone_toe_inv(target_lr);
+    return oklch_gamut_u24(target_l, ok_a, ok_b);
+};
+
+fun[exp] clamp_wire_tone_mode(mode: int): int = {
+    if (mode == WIRE_TONE_OKLCH) { return WIRE_TONE_OKLCH; };
+    if (mode == WIRE_TONE_SRGB) { return WIRE_TONE_SRGB; };
+    return WIRE_TONE_OKLAB;
+};
+
+// Apply 1-based tone (0 = untouched, 1..256 = tone 0..255) to packed 0xRRGGBB.
+fun[exp] apply_color_tone(base_rgb: int, tone_1based: int, mode: int): int = {
+    if (tone_1based <= 0) { return .bit_and(base_rgb, 0xFFFFFF); };
+    var t: int = tone_1based - 1;
+    if (t <= 0) { return 0xFFFFFF; };
+    if (t >= 255) { return 0x000000; };
+    var clean: int = .bit_and(base_rgb, 0xFFFFFF);
+    if (mode == WIRE_TONE_SRGB) {
+        return u24_tone_srgb_step(clean, t);
+    };
+    if (mode != WIRE_TONE_OKLCH and t == 128) {
+        return clean;
+    };
+    var lab: model::Oklab = u24_to_oklab(clean);
+    if (mode == WIRE_TONE_OKLCH) {
+        return tone_oklch_from_lab_u24(lab.a, lab.b, t);
+    };
+    return tone_oklab_from_lab_u24(clean, lab.l, lab.a, lab.b, t);
+};
+
+// Build 256-entry tone ramp from a single OKLab conversion.
+fun[exp] build_tone_lut_entries(base_rgb: int, mode: int): vec[int] = {
+    var clean: int = .bit_and(base_rgb, 0xFFFFFF);
+    var[mut] out: vec[int] = {};
+    out.reserve(256);
+    var[mut] t: int = 0;
+    if (mode == WIRE_TONE_SRGB) {
+        while (t < 256) {
+            out.push(u24_tone_srgb_step(clean, t));
+            t = t + 1;
+        };
+        return out;
+    };
+    var lab: model::Oklab = u24_to_oklab(clean);
+    if (mode == WIRE_TONE_OKLCH) {
+        while (t < 256) {
+            out.push(tone_oklch_from_lab_u24(lab.a, lab.b, t));
+            t = t + 1;
+        };
+    } else {
+        while (t < 256) {
+            out.push(tone_oklab_from_lab_u24(clean, lab.l, lab.a, lab.b, t));
+            t = t + 1;
+        };
+    };
+    return out;
+};
+
+// Packed u24 perceptual mixing, manipulation, and contrast helpers.
+fun[exp] u24_mix(rgb1: int, rgb2: int, t_in: flt, use_srgb: bol): int = {
+    var t: flt = math::clamp01(t_in);
+    if (use_srgb) {
+        var r: int = math::clamp_int(math::round_int(math::lerp(.int_to_flt(u24_r(rgb1)), .int_to_flt(u24_r(rgb2)), t)), 0, 255);
+        var g: int = math::clamp_int(math::round_int(math::lerp(.int_to_flt(u24_g(rgb1)), .int_to_flt(u24_g(rgb2)), t)), 0, 255);
+        var b: int = math::clamp_int(math::round_int(math::lerp(.int_to_flt(u24_b(rgb1)), .int_to_flt(u24_b(rgb2)), t)), 0, 255);
+        return u24_pack(r, g, b);
+    };
+    var l1: model::Oklab = u24_to_oklab(rgb1);
+    var l2: model::Oklab = u24_to_oklab(rgb2);
+    return oklab_to_u24(math::lerp(l1.l, l2.l, t), math::lerp(l1.a, l2.a, t), math::lerp(l1.b, l2.b, t));
+};
+
+fun[exp] u24_lighten(rgb: int, amt: flt): int = {
+    if (amt != amt or (amt - amt) != 0.0) { return .bit_and(rgb, 0xFFFFFF); };
+    var lab: model::Oklab = u24_to_oklab(rgb);
+    return oklch_gamut_u24(math::clamp01(lab.l + amt), lab.a, lab.b);
+};
+
+fun[exp] u24_darken(rgb: int, amt: flt): int = {
+    if (amt != amt or (amt - amt) != 0.0) { return .bit_and(rgb, 0xFFFFFF); };
+    var lab: model::Oklab = u24_to_oklab(rgb);
+    return oklch_gamut_u24(math::clamp01(lab.l - amt), lab.a, lab.b);
+};
+
+fun[exp] u24_saturate(rgb: int, factor: flt): int = {
+    if (factor != factor or (factor - factor) != 0.0) { return .bit_and(rgb, 0xFFFFFF); };
+    var lab: model::Oklab = u24_to_oklab(rgb);
+    var f: flt = math::max_flt(0.0, 1.0 + factor);
+    return oklch_gamut_u24(lab.l, lab.a * f, lab.b * f);
+};
+
+fun[exp] u24_rotate(rgb: int, deg: flt): int = {
+    if (deg != deg or (deg - deg) != 0.0) { return .bit_and(rgb, 0xFFFFFF); };
+    var lab: model::Oklab = u24_to_oklab(rgb);
+    var rad: flt = math::deg_to_rad(deg);
+    var cs: flt = .cos(rad);
+    var sn: flt = .sin(rad);
+    return oklch_gamut_u24(lab.l, (lab.a * cs) - (lab.b * sn), (lab.a * sn) + (lab.b * cs));
+};
+
+fun[exp] u24_luminance(rgb: int): flt = {
+    var r: flt = encoding::srgb_to_linear(.int_to_flt(u24_r(rgb)) / 255.0);
+    var g: flt = encoding::srgb_to_linear(.int_to_flt(u24_g(rgb)) / 255.0);
+    var b: flt = encoding::srgb_to_linear(.int_to_flt(u24_b(rgb)) / 255.0);
+    return (0.2126 * r) + (0.7152 * g) + (0.0722 * b);
+};
+
+fun[exp] u24_contrast(rgb1: int, rgb2: int): flt = {
+    var l1: flt = u24_luminance(rgb1);
+    var l2: flt = u24_luminance(rgb2);
+    if (l1 >= l2) { return (l1 + 0.05) / (l2 + 0.05); };
+    return (l2 + 0.05) / (l1 + 0.05);
+};
+
+fun[exp] u24_is_dark(rgb: int): bol = {
+    return u24_luminance(rgb) < 0.179128784747792;
+};
+
+fun[exp] u24_luma_bt601(rgb: int): int = {
+    return ((299 * u24_r(rgb)) + (587 * u24_g(rgb)) + (114 * u24_b(rgb))) / 1000;
+};
+
+fun[exp] u24_is_dark_bt601(rgb: int): bol = {
+    return u24_luma_bt601(rgb) < 128;
+};
+
+fun[exp] u24_readable_fg(bg: int, dark_cand: int, light_cand: int): int = {
+    if (u24_contrast(bg, dark_cand) >= u24_contrast(bg, light_cand)) { return .bit_and(dark_cand, 0xFFFFFF); };
+    return .bit_and(light_cand, 0xFFFFFF);
+};
