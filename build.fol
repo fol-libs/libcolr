@@ -19,6 +19,15 @@ pro[] build(): non = {
         target = target,
         optimize = optimize,
     });
+    var c_library = graph.add_shared_lib({
+        name = "colr",
+        root = "abi/lib.fol",
+        fol_model = "memo",
+        target = target,
+        optimize = optimize,
+    });
+    c_library.set_abi_version({ major = 0, minor = 1 });
+    c_library.export_abi_module({ prefix = "colr_" });
     var app = graph.add_exe({
         name = "libcolr",
         root = "cmd/main.fol",
@@ -36,6 +45,7 @@ pro[] build(): non = {
     build.export_module({ name = "root", module = root });
     build.export_artifact({ name = "libcolr", artifact = lib });
     graph.install(lib);
+    graph.install(c_library);
     graph.install(app);
     graph.add_run(app);
     return;

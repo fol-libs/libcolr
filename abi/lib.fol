@@ -1,0 +1,47 @@
+// What C sees of the library: a color is a plain struct, and text goes in and
+// out.
+use colr: loc = {"../src"};
+
+fun[exp] parse(text: str): colr::Color / str = {
+    return colr::parse_color(text) || report;
+};
+
+fun[exp] hex(color: colr::Color): str = {
+    return colr::format_hex(color);
+};
+
+fun[exp] css_oklch(color: colr::Color): str = {
+    return colr::format_css_oklch(color);
+};
+
+fun[exp] mix(from: colr::Color, to: colr::Color, part: flt): colr::Color = {
+    return colr::color_mix(from, to, part);
+};
+
+// `count` colors from the first to the second.
+fun[exp] gradient(from: colr::Color, to: colr::Color, count: i64): vec[colr::Color] = {
+    var made: vec[colr::Color] = {};
+    var last: i64 = count - 1;
+    var step: i64 = 0;
+    while (step < count) {
+        var part: flt = 0.0;
+        if (last > 0) {
+            part = .int_to_flt(step) / .int_to_flt(last);
+        }
+        made.push(colr::color_mix(from, to, part));
+        step = step + 1;
+    }
+    return made;
+};
+
+fun[exp] contrast(left: colr::Color, right: colr::Color): flt = {
+    return colr::color_contrast_ratio(left, right);
+};
+
+fun[exp] best_contrast(background: colr::Color, candidates[bor]: vec[colr::Color]): colr::Color = {
+    return colr::color_best_contrast(background, [bor]candidates);
+};
+
+fun[exp] difference(left: colr::Color, right: colr::Color): flt = {
+    return colr::delta_e_ciede2000(left, right);
+};
