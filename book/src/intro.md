@@ -1,6 +1,6 @@
 # libcolr
 
-`libcolr` (`v0.1.0`) is a pure-FOL color science, perceptual color manipulation, terminal styling, and **OSC 44xxx** protocol library with a companion CLI. It compiles under FOL's `memo` memory model with zero external dependencies beyond FOL's bundled `std`.
+`libcolr` (`v0.1.1`) is a pure-FOL color science, perceptual color manipulation, terminal styling, and **OSC 44xxx** protocol library with a companion CLI. It compiles under FOL's `memo` memory model with zero external dependencies beyond FOL's bundled `std`.
 
 The library serves as the single color and terminal styling source of truth across the FOL ecosystem—covering CLI applications, TUI renderers such as `libftui`, and terminal emulators such as `term`.
 

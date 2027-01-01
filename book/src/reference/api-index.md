@@ -1,11 +1,11 @@
 # API & Module Index
 
-Complete index of exported modules, types, constants, theorems, functions (`fun[exp]`), and procedures (`pro[exp]`) in `libcolr` (`v0.1.0`).
+Complete index of exported modules, types, constants, theorems, functions (`fun[exp]`), and procedures (`pro[exp]`) in `libcolr` (`v0.1.1`).
 
 ## Root Facade (`src/lib.fol`)
 
 - **Re-exported leaf submodules (`use[exp]`):** `math`, `channel`, `encoding`, `white_point`, `adapt`, `space`, `model`
-- **Constant:** `VERSION: str = "0.1.0"`
+- **Constant:** `VERSION: str = "0.1.1"`
 - **Generic Record & Constructors:** `Alpha(C)`, `alpha_new(C)(color, alpha)`, `alpha_opaque(C)(color)`
 
 ## Root Canonical Types & Constants (`src/types.fol`)

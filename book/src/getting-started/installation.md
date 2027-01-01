@@ -57,7 +57,7 @@ Project workflows are defined in `.make.lua` for [oslo](https://github.com/termw
 | `oslo make compile` | `c` | Runs `clean` followed by `build`. |
 | `oslo make install` | — | Builds and installs `.fol/install/bin/libcolr` to `$PREFIX/bin/libcolr` (defaults to `$HOME/.local/bin`). |
 | `oslo make uninstall` | — | Removes `$PREFIX/bin/libcolr`. |
-| `oslo make version` | — | Prints the current checkout version (`libcolr v0.1.0`). |
+| `oslo make version` | — | Prints the current checkout version (`libcolr v0.1.1`). |
 | `oslo make release --type <kind>` | — | Cuts a release via `git-rel` (`patch`, `minor`, `major`, or `M.m.p`). |
 | `oslo make changelog` | — | Regenerates `CHANGELOG.md` via `git-cliff`. |
 

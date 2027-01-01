@@ -73,6 +73,11 @@ libcolr ns-demo
 libcolr probe
 ```
 
+## From C
+
+The release build also installs a shared library and the header `colr.h`. See
+[Using libcolr from C](book/src/reference/c-library.md).
+
 ## Build & Verification
 
 Managed by [oslo](https://github.com/termworks/oslo) (`.make.lua`):

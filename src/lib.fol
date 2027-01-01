@@ -9,7 +9,7 @@ use[exp] adapt: loc = {"adapt"};
 use[exp] space: loc = {"space"};
 use[exp] model: loc = {"model"};
 
-con[exp] VERSION: str = "0.1.0";
+con[exp] VERSION: str = "0.1.1";
 
 typ[exp] Alpha(C): rec = {
     color: C,
