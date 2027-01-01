@@ -30,4 +30,5 @@
 
 - [Companion CLI](cli.md)
 - [API & Module Index](reference/api-index.md)
+- [Using libcolr from C](reference/c-library.md)
 - [Testing, Verification & Acknowledgments](reference/testing-and-acknowledgments.md)
